@@ -35,17 +35,31 @@ async function open(width, height) {
   return page;
 }
 
+// Block 5, where the last character looks right back to the first: one long golden beam. The curtain is
+// drawn in part of the way and the view zoomed, so that the letters read at thumbnail size. The lamps,
+// with their values, are flown out.
 async function preview() {
   const page = await open(1200, 630);
   await page.addStyleTag({
     content: `
-      .surtitle { min-height: 0; padding: 18px 40px 6px; }
+      .surtitle { min-height: 0; padding: 12px 40px 2px; }
       .surtitle > * { display: none; }
-      .surtitle::before { content: "Inside a GPT"; font: 800 76px/1 var(--font-heading); text-transform: uppercase; letter-spacing: 0.04em; color: var(--tungsten); width: 100%; }
-      .surtitle::after { content: "A small AI model guesses the next character"; font: 600 36px/1.2 var(--font-heading); letter-spacing: 0.02em; color: var(--chalk); width: 100%; }
+      .surtitle::before { content: "Inside a GPT"; font: 800 92px/1 var(--font-heading); text-transform: uppercase; letter-spacing: 0.04em; color: var(--tungsten); width: 100%; }
+      .surtitle::after { content: "Watch a small AI guess the next character"; font: 700 52px/1.1 var(--font-heading); color: var(--chalk); width: 100%; }
     `,
   });
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const { player, stage, moment } = window.insideGpt;
+    player().go(player().program.beats.find((beat) => beat.name === "Block 5, where it looks").end);
+    const camera = { at: { turn: 0, lift: 0.1, frame: "cast" }, move: 1 };
+    stage().perform({ ...moment().scenery, lamps: 0, numbers: 0, curtain: 0.84, camera }, stage().shown);
+    stage().resetView();
+    stage().zoomBy(1.25, { x: 0, y: 0 });
+    stage().panBy(0, 0.2);
+    stage().render();
+  });
+  await page.waitForTimeout(500);
   const out = file("public/preview.jpg");
   await page.screenshot({ path: out, type: "jpeg", quality: 86 });
   console.log(`preview.jpg ${(statSync(out).size / 1000).toFixed(0)} kB`);
@@ -77,6 +91,7 @@ async function gif() {
     }
     for (let i = 0; i < Math.round(hold * FPS); i++) await shoot();
   }
+  await scene(0, 1.8); // the curtain opens and the characters walk on
   await scene(2.0, 3.0, 0.4); // the numbers
   await scene(3.6, 4.6, 1.2); // block 1's beam
   await scene(17.2, 18.0, 1.2); // block 5 looks back to the first character

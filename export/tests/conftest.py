@@ -1,17 +1,11 @@
-import os
-
 import pytest
 
 from export.compare import compare, session
 from export.export_onnx import export
 
-# ATTENTION=learner runs the same checks with your function from learn/attention.py.
-ATTENTION = os.environ.get("ATTENTION", "original")
-
-
 @pytest.fixture(scope="session")
 def exported(tmp_path_factory):
-    return export(tmp_path_factory.mktemp("onnx"), attention=ATTENTION)
+    return export(tmp_path_factory.mktemp("onnx"))
 
 
 @pytest.fixture(scope="session")

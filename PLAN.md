@@ -1,6 +1,6 @@
 # Inside a GPT: plan
 
-Status: **approved** (character model, art direction A, the site runs your attention code).
+Status: **approved** (character model, art direction A).
 **Milestones 1, 2, 3 and 4 are complete** (2026-12-22). The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
@@ -27,7 +27,7 @@ The model comes from my `mini-gpt-from-scratch` project, expected in `../Mini-GP
 
 Nothing needed for the project is missing. Three facts shape the plan:
 
-1. **One token is one character.** The model predicts the next **character**, never a whole word at once. After `To be, or not to b` it says `e` 91%, `r` 4%, `u` 2%. See section 10.
+1. **One token is one character.** The model predicts the next **character**, never a whole word at once. After `To be, or not to b` it says `e` 91%, `r` 4%, `u` 2%. See section 9.
 2. **Only 65 characters exist:** letters, newline, space, and `! $ & ' , - . 3 : ; ?`.
    No digits except 3, no quotes, no brackets, no accents. The input box must explain a
    rejected character, never silently drop it.
@@ -74,7 +74,7 @@ read only from it, which is how "never fake data" is enforced in code. It contai
 
 The exporter imports your model code read-only and wraps it to return these extra values.
 
-Planned layout: `export/` (Python), `learn/` (your attention exercise), `web/` (site),
+Planned layout: `export/` (Python), `web/` (site),
 `fixtures/` (golden data). This project gets its own Python environment; yours is untouched.
 
 ## 4. Model size and proof of correctness
@@ -201,25 +201,13 @@ A 1960s railway control panel. Tokens are stations, blocks are panels, attention
 - **Mood:** mechanical, playful, tactile.
 - **Risk:** track routes suit flat panels, so it gives the weakest sense of flying.
 
-## 7. Your part: attention
-
-In milestone 1 I create `learn/attention.py`, holding function signatures, docstrings with
-shapes, and `NotImplementedError`. The tests fail until you fill it in. They use real inputs
-and weights from your checkpoint and go one stage at a time (Q/K/V, scaling, causal mask,
-softmax, final output), so a failure tells you *which* step is wrong.
-
-- I give hints when you ask, not the solution.
-- **The answer is already in your repo:** `CausalSelfAttentionHead` in `mini_gpt/model.py`,
-  the walkthrough notebook, and chapter 9 of the learning guide. Avoid those first.
-- These tests run separately, so red exercise tests never block the website.
-
-## 8. Milestones
+## 7. Milestones
 
 Each ends with a demo and your approval before the next begins.
 
 | # | Deliverable | Done when |
 |---|---|---|
-| 1A | Exporter, golden data, float32 and float16 checks with ONNX Runtime in Python, your attention stub | Every check is within tolerance; model under 25 MB; golden data under 20 MB; stub tests fail for the right reason; committed |
+| 1A | Exporter, golden data, float32 and float16 checks with ONNX Runtime in Python | Every check is within tolerance; model under 25 MB; golden data under 20 MB; committed |
 | 1B | TypeScript tokenizer, Web Worker, bare test page, Playwright browser test, real GitHub Pages deployment, saved-run Trace | Browser test passes for float32 and float16, locally and on the live site |
 | 2 | 2D heatmap: saved run on open, type, pick block and head, hover for values | Hovered values equal the Trace; works by keyboard and at phone width |
 | 3 | 3D scene for one block, Black Box Theatre | Beams match Trace values in a test; head colours match in lightness; single-colour option; orbit, pause and hover work; 60 fps target, 30 fps floor on integrated graphics |
@@ -229,8 +217,7 @@ Each ends with a demo and your approval before the next begins.
 **Milestone 1 results.** The site is live at https://zakkamyashraj.github.io/inside-a-gpt/ and
 passes the browser test there, within the tolerances in section 4. A visitor downloads about
 1 MB for the saved run and about 24 MB more (compressed) for the model and runtime. One run of
-64 characters took 41 ms on the development machine. float32 was checked locally only. The
-attention exercise is still in progress.
+64 characters took 41 ms on the development machine. float32 was checked locally only.
 
 **Milestone 2 results.** The 2D attention view is live and passes the browser tests there:
 hovered and keyed weights, cell colours, highlighted characters and next-character bars equal
@@ -310,7 +297,7 @@ A real-time flight took 24.8 s with a median frame of 6.9 ms on the development 
 99% of frames took under 8 ms; the slowest took about 60 ms locally and 83 ms on the live site. From the highest seats a lamp can
 hang in front of up to 2% of the beams. Phones were checked in emulation only.
 
-**Milestone 5 (built on the `milestone-5` branch, waiting for review, not published).**
+**Milestone 5 (published 2026-12-22, not yet announced).**
 
 - **Tour:** eight stops over the show's own timeline, always on the saved run. It never starts by
   itself; its button states the reading time and is pointed out once after the automatic show.
@@ -327,9 +314,8 @@ hang in front of up to 2% of the beams. Phones were checked in emulation only.
 - **Checks:** Chromium, Firefox and Playwright's WebKit; an automated accessibility scan; 320 px and
   200% zoom; a 1.6 Mbit/s first visit showed words in 1.2 s and the saved run in 7.6 s on this
   computer. Real phones and real Safari are untested.
-- **Attention code:** not yet swapped in. The launch does not wait for it.
 
-## 9. Biggest risks
+## 8. Biggest risks
 
 | Risk | Why it matters | Response |
 |---|---|---|
@@ -343,10 +329,8 @@ hang in front of up to 2% of the beams. Phones were checked in emulation only.
 
 Publishing the site makes the model weights public. The code is MIT-licensed.
 
-## 10. Decisions
+## 9. Decisions
 
 1. **Model:** the 10.7M character model. A "finish this word" button repeats real
    top-choice next-character predictions until a space.
 2. **Art direction:** A, Black Box Theatre.
-3. **Your attention code:** once your tests pass, the exporter uses your function
-   (`--attention learner`), and the same tests must still pass. Until then the original is used.

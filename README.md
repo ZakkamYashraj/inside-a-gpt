@@ -1,6 +1,8 @@
 # Inside a GPT
 
-![A short film of the site: characters turn into numbers, beams of light show where the last character looks, ten likely next characters rise on bars, and one is picked.](docs/demo.gif)
+A fun project to see what Claude Opus 5.6 and Sonnet 5.6 could build.
+
+[![A short film of the site: the curtains open, characters turn into numbers, beams of light show where the last character looks, ten likely next characters rise on bars, and one is picked.](docs/demo.gif)](https://zakkamyashraj.github.io/inside-a-gpt/)
 
 **Live: https://zakkamyashraj.github.io/inside-a-gpt/**
 
@@ -33,7 +35,7 @@ flowchart LR
 ```
 
 The model is exported from PyTorch to ONNX, with its intermediate values as extra outputs. The
-3D and 2D views draw from the same record of one run, so they cannot disagree.
+3D and 2D views draw from the same record of one run, and tests check that they match.
 
 | | |
 |---|---|
@@ -43,7 +45,7 @@ The model is exported from PyTorch to ONNX, with its intermediate values as extr
 | Embedding size | 384 |
 | Context | 256 characters |
 | Tokenizer | one token per character, 65 characters |
-| Training data | Tiny Shakespeare |
+| Training data | [Tiny Shakespeare](https://github.com/karpathy/char-rnn/tree/master/data/tinyshakespeare) |
 
 The model comes from my
 [mini-gpt-from-scratch](https://github.com/ZakkamYashraj/mini-gpt-from-scratch) project.
@@ -68,14 +70,11 @@ probability bars, and every fact the tour states.
 
 ## Who built what
 
-- **Me:** the requirements, the choice of model and art direction, approval of each step, and the
-  attention exercise in [learn/attention.py](learn/attention.py), which is still in progress.
+- **Me:** the requirements, the choices and the approval of each step.
 - **[Claude Code](https://claude.com/claude-code):** the exporter, the website, the 3D stage, the
   tests, the tour and this documentation.
 - **Claude, in a separate chat:** helped plan the project and review each milestone.
 - **The model** is from my earlier project, which was also developed with AI assistance.
-
-Until the attention exercise passes its tests, the site runs the model's original attention code.
 
 ## Limits
 
@@ -112,8 +111,12 @@ repository. It is read from `../Mini-GPT` (or `MINI_GPT_DIR`).
 | Command | What it does |
 |---|---|
 | `python -m pytest` | Checks the exported model against PyTorch |
-| `python -m pytest learn` | Checks the attention exercise |
 | `python -m export.make_web_assets` | Rebuilds the model and saved run in `web/public/` |
 | `python -m export.make_golden` | Rebuilds the reference values in `fixtures/` |
 
 The plan and the decisions behind it are in [PLAN.md](PLAN.md).
+
+## Licence
+
+The code is MIT ([LICENSE](LICENSE)). Third-party licences are in
+[THIRD_PARTY_NOTICES.txt](web/public/THIRD_PARTY_NOTICES.txt).

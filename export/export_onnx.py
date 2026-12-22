@@ -1,12 +1,10 @@
 """Export your model to ONNX, twice: float32 (for checking) and float16 (for the website).
 
-Run: python -m export.export_onnx            (your model's attention)
-     python -m export.export_onnx --attention learner
+Run: python -m export.export_onnx
 """
 
 from __future__ import annotations
 
-import argparse
 import warnings
 from pathlib import Path
 
@@ -47,9 +45,9 @@ def _to_float16(graph) -> None:
     graph.node.extend(nodes)
 
 
-def export(out_dir: Path = BUILD_DIR, attention: str = "original") -> dict[str, Path]:
+def export(out_dir: Path = BUILD_DIR) -> dict[str, Path]:
     model, _, _ = model_source.load()
-    traced = TraceModel(model, attention=attention).eval()
+    traced = TraceModel(model).eval()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = {"float32": out_dir / "model.fp32.onnx", "float16": out_dir / "model.fp16.onnx"}
@@ -73,7 +71,7 @@ def export(out_dir: Path = BUILD_DIR, attention: str = "original") -> dict[str, 
     graph_model = onnx.load(paths["float32"])
     _scrub(graph_model)
     checkpoint_hash = model_source.sha256(model_source.CHECKPOINT)
-    helper.set_model_props(graph_model, {"checkpoint_sha256": checkpoint_hash, "attention": attention})
+    helper.set_model_props(graph_model, {"checkpoint_sha256": checkpoint_hash, "attention": "original"})
     onnx.save(graph_model, paths["float32"])
 
     _to_float16(graph_model.graph)
@@ -83,7 +81,5 @@ def export(out_dir: Path = BUILD_DIR, attention: str = "original") -> dict[str, 
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--attention", choices=["original", "learner"], default="original")
-    for kind, path in export(attention=parser.parse_args().attention).items():
+    for kind, path in export().items():
         print(f"{kind}: {path.name}  {path.stat().st_size / 1e6:.2f} MB")

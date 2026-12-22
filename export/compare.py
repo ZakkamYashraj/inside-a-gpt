@@ -5,7 +5,6 @@ Run: python -m export.compare
 
 from __future__ import annotations
 
-import argparse
 import tempfile
 
 import numpy as np
@@ -56,11 +55,8 @@ def compare(sess: ort.InferenceSession) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--attention", choices=["original", "learner"], default="original")
-    attention = parser.parse_args().attention
     with tempfile.TemporaryDirectory() as tmp:
-        paths = export(tmp, attention=attention)
+        paths = export(tmp)
         for kind, path in paths.items():
             result = compare(session(path))
             print(f"\n{kind}  ({path.stat().st_size / 1e6:.2f} MB, {result['values']:,} values compared)")
