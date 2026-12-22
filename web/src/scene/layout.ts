@@ -4,6 +4,8 @@ export type Point = [number, number, number];
 
 export const TILE = { width: 1, height: 1.3, depth: 0.3, step: 1.1 };
 export const ROW = { back: 2.3, up: 1.15 };
+/** In the show each character stands on a plinth that carries its strip, so rows are stepped higher. */
+export const SHOW = { plinth: 0.78, up: 1.88 };
 /** The selected character steps out beside its own place, with this much air on both sides. */
 export const STEP_OUT = { forward: 0.28, air: 0.38 };
 export const LONGEST_ROW = 24;
@@ -38,15 +40,18 @@ export function splitRows(chars: string[], longest = LONGEST_ROW): number[] {
 
 export interface Layout {
   rows: number[];
+  /** Height of the plinth under each character, and of the step between rows. */
+  plinth: number;
+  up: number;
   /** Widest row, in stage units. */
   width: number;
   /** Which row each character is in. 0 is the back. */
   rowOf: number[];
-  /** The floor point under each character when nobody has stepped out. */
+  /** The point under each character, on top of any plinth, when nobody has stepped out. */
   places: Point[];
 }
 
-export function layOut(chars: string[]): Layout {
+export function layOut(chars: string[], { plinth, up } = { plinth: 0, up: ROW.up }): Layout {
   const rows = splitRows(chars);
   const widest = Math.max(...rows);
   const places: Point[] = [];
@@ -56,10 +61,10 @@ export function layOut(chars: string[]): Layout {
     for (let i = 0; i < count; i++) {
       rowOf.push(row);
       // Rows share a left margin, like lines of text.
-      places.push([(i - (widest - 1) / 2) * TILE.step, behind * ROW.up, -behind * ROW.back]);
+      places.push([(i - (widest - 1) / 2) * TILE.step, behind * up + plinth, -behind * ROW.back]);
     }
   });
-  return { rows, width: widest * TILE.step, rowOf, places };
+  return { rows, plinth, up, width: widest * TILE.step, rowOf, places };
 }
 
 /**
@@ -106,7 +111,7 @@ export interface Arc {
  * An arc to every character `from` may look at, in order. All of them rise above the rows
  * behind, and higher the farther they go, so they sit one inside another against the dark wall.
  */
-export function arcs(standing: Point[], from: number, { rowOf }: Layout): Arc[] {
+export function arcs(standing: Point[], from: number, { rowOf, up }: Layout): Arc[] {
   const top = (p: Point): Point => [p[0], p[1] + TILE.height, p[2]];
   const source = top(standing[from]);
   const places = standing.slice(0, from).concat([standing[standing.length - 1]]); // itself: the empty place
@@ -119,7 +124,7 @@ export function arcs(standing: Point[], from: number, { rowOf }: Layout): Arc[] 
   order.forEach((i, at) => (slot[i] = (at + 0.5) / order.length - 0.5));
 
   const behind = rowOf[from];
-  const clear = behind ? behind * (ROW.up + 0.42 * ROW.back) + 0.35 : 1;
+  const clear = behind ? behind * (up + 0.42 * ROW.back) + 0.35 : 1;
   return places.map((place, i) => {
     const start: Point = [source[0] + slot[i] * TILE.width * 0.8, source[1], source[2]];
     const end = top(place);

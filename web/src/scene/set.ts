@@ -6,11 +6,14 @@ import type { Rgb } from "../view/format";
 import { BACKDROP } from "./colours";
 import { ROW, type Layout } from "./layout";
 
+/** Which set is on stage. "house" is the one the explore view uses. Sets are layout, not data. */
+export type Act = "house" | 1 | 2 | 5 | "finale";
+
 /** Anything a beam can pass in front of is painted no lighter than this. */
 const DARK = `rgb(${BACKDROP})`;
 const SEAM = "#090807";
 
-function canvasTexture(width: number, height: number, paint: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+export function canvasTexture(width: number, height: number, paint: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -21,7 +24,7 @@ function canvasTexture(width: number, height: number, paint: (c: CanvasRendering
   return texture;
 }
 
-function box(width: number, height: number, depth: number, x: number, y: number, z: number): THREE.BufferGeometry {
+export function box(width: number, height: number, depth: number, x: number, y: number, z: number): THREE.BufferGeometry {
   return new THREE.BoxGeometry(width, height, depth).translate(x, y, z);
 }
 
@@ -39,12 +42,15 @@ export interface Dimensions {
   rig: { y: number; z: number };
 }
 
-export function dimensions(layout: Layout): Dimensions {
-  const half = Math.max(layout.width, 14) / 2 + 0.95;
-  const rise = (layout.rows.length - 1) * ROW.up;
-  const back = -(layout.rows.length - 1) * ROW.back - 3;
-  const top = rise + 2.6 + half * 0.52;
-  return { half, front: 2.7, back, top, rig: { y: top - 0.6, z: back + 1.6 } };
+export function dimensions(layout: Layout, act: Act = "house"): Dimensions {
+  // The show leaves room for scenery beside the characters, and for bars behind them.
+  const half = Math.max(layout.width, 14) / 2 + (act === "house" ? 0.95 : 2.2);
+  const rise = (layout.rows.length - 1) * layout.up + layout.plinth;
+  const back = -(layout.rows.length - 1) * ROW.back - (act === "finale" ? 5 : 3);
+  const top = rise + 2.6 + half * (act === "house" ? 0.52 : 0.54);
+  // In the show the rig hangs over the beams, so it stays below the top curtain from every seat.
+  const rig = act === "house" ? { y: top - 0.6, z: back + 1.6 } : { y: top - 1.05, z: -0.6 };
+  return { half, front: 2.7, back, top, rig };
 }
 
 /** Planks. Warm where they are lit at the front edge, near-black where beams pass over. */
@@ -121,10 +127,10 @@ function platforms(layout: Layout, d: Dimensions): THREE.Object3D {
   const edges: THREE.BufferGeometry[] = [];
   const width = layout.width + 2.4;
   for (let step = 1; step < layout.rows.length; step++) {
-    const y = step * ROW.up;
+    const y = step * layout.up;
     const front = -step * ROW.back + PLATFORM_FRONT;
     const depth = front - d.back;
-    solid.push(box(width, ROW.up, depth, 0, y - ROW.up / 2, front - depth / 2));
+    solid.push(box(width, layout.up, depth, 0, y - layout.up / 2, front - depth / 2));
     edges.push(box(width, 0.06, 0.05, 0, y - 0.03, front + 0.01));
   }
   if (solid.length) {
@@ -135,9 +141,29 @@ function platforms(layout: Layout, d: Dimensions): THREE.Object3D {
 }
 
 /** Back and side walls of a black box: painted brick that only just shows. */
-function walls(d: Dimensions): THREE.Object3D {
+function walls(d: Dimensions, bare = true): THREE.Object3D {
   const group = new THREE.Group();
   const height = d.top + 5;
+  if (bare) group.add(brickWall(d, height));
+  else {
+    // Plain black, the same shade beams pass over everywhere else.
+    const plain = new THREE.Mesh(new THREE.PlaneGeometry(d.half * 2 + 12, height), new THREE.MeshBasicMaterial({ color: DARK }));
+    plain.position.set(0, height / 2 - 1, d.back);
+    group.add(plain);
+  }
+  // Black cloth at the sides, set at an angle as stage "legs" are.
+  const cloth = new THREE.MeshBasicMaterial({ color: "#090807", side: THREE.DoubleSide });
+  for (const side of [-1, 1]) {
+    for (let z = d.back + 1; z < d.front - 1.2; z += 2.2) {
+      const leg = new THREE.Mesh(new THREE.PlaneGeometry(4, height), cloth);
+      leg.position.set(side * (d.half + 2.6), height / 2 - 1, z);
+      group.add(leg);
+    }
+  }
+  return group;
+}
+
+function brickWall(d: Dimensions, height: number): THREE.Object3D {
   const brick = canvasTexture(1024, 512, (c) => {
     c.fillStyle = SEAM;
     c.fillRect(0, 0, 1024, 512);
@@ -150,17 +176,7 @@ function walls(d: Dimensions): THREE.Object3D {
   brick.repeat.set((d.half * 2 + 12) / 9, height / 4.5);
   const back = new THREE.Mesh(new THREE.PlaneGeometry(d.half * 2 + 12, height), new THREE.MeshBasicMaterial({ map: brick }));
   back.position.set(0, height / 2 - 1, d.back);
-  group.add(back);
-  // Black cloth at the sides, set at an angle as stage "legs" are.
-  const cloth = new THREE.MeshBasicMaterial({ color: "#090807", side: THREE.DoubleSide });
-  for (const side of [-1, 1]) {
-    for (let z = d.back + 1; z < d.front - 1.2; z += 2.2) {
-      const leg = new THREE.Mesh(new THREE.PlaneGeometry(4, height), cloth);
-      leg.position.set(side * (d.half + 2.6), height / 2 - 1, z);
-      group.add(leg);
-    }
-  }
-  return group;
+  return back;
 }
 
 /** Heavy cloth in folds, `width` wide, hanging down from y = 0. Vertex colours carry the light. */
@@ -184,14 +200,13 @@ function drape(width: number, height: number, folds: number, colour: string, sha
 }
 
 /** The two side curtains, each its own group so it can be drawn back, and the one across the top. */
-function curtains(d: Dimensions, theme: Theme) {
+function curtains(d: Dimensions, theme: Theme, colour = theme.curtain, gold = "#a87a3e") {
   const z = d.front - 0.7;
-  const gold = "#a87a3e";
   const width = 4.5;
   const sides = [-1, 1].map((side) => {
     // Lit from the footlights below; the edge nearest the stage is brightest.
     const across = (u: number) => 0.45 + 0.55 * (side < 0 ? u : 1 - u);
-    const cloth = drape(width, d.top + 2, 7, theme.curtain, (u, v) => (1.25 - 0.8 * v) * across(u));
+    const cloth = drape(width, d.top + 2, 7, colour, (u, v) => (1.25 - 0.8 * v) * across(u));
     const hem = drape(width, 0.16, 7, gold, (u) => 0.75 * across(u));
     cloth.position.set(side * (d.half + width / 2), d.top + 2.02, z);
     hem.position.set(cloth.position.x, 0.3, z + 0.03);
@@ -199,7 +214,7 @@ function curtains(d: Dimensions, theme: Theme) {
   });
   const wide = d.half * 2 + 40;
   const folds = Math.round(wide * 1.1);
-  const top = drape(wide, 3, folds, theme.curtain, (_, v) => 0.75 - 0.5 * v);
+  const top = drape(wide, 3, folds, colour, (_, v) => 0.75 - 0.5 * v);
   const fringe = drape(wide, 0.16, folds, gold, () => 0.6);
   top.position.set(0, d.top + 3, z + 0.7);
   fringe.position.set(0, d.top + 0.16, z + 0.73);
@@ -217,8 +232,11 @@ function curtains(d: Dimensions, theme: Theme) {
   return { sides, flats, top: new THREE.Group().add(top, fringe) };
 }
 
-/** A truss with one numbered lamp per head. The chosen head's lens is lit, at a fixed strength. */
-export function rig(d: Dimensions, theme: Theme, colours: Rgb[], head: number): THREE.Object3D {
+/**
+ * A truss with one numbered lamp per head. The chosen head's lens is lit, at a fixed strength.
+ * `readings` puts a value beside each number; `head` -1 leaves every lamp off.
+ */
+export function rig(d: Dimensions, theme: Theme, colours: Rgb[], head: number, readings?: string[]): THREE.Object3D {
   const group = new THREE.Group();
   const { y, z } = d.rig;
   const length = d.half * 2 + 3;
@@ -268,33 +286,187 @@ export function rig(d: Dimensions, theme: Theme, colours: Rgb[], head: number): 
     for (let k = 0; k < paint.length; k += 3) paint.set([c.r, c.g, c.b], k);
     lens.setAttribute("color", new THREE.BufferAttribute(paint, 3));
     lenses.push(lens);
-    const plate = new THREE.PlaneGeometry(0.52, 0.52).translate(x, y + 0.3, z + 0.12);
+    const plate = new THREE.PlaneGeometry(readings ? 2.08 : 0.52, readings ? 0.7 : 0.52).translate(x, y + 0.3, z + 0.12);
     const uv = plate.attributes.uv;
     for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / colours.length);
     plates.push(plate);
   });
   group.add(new THREE.Mesh(mergeGeometries(cans), new THREE.MeshLambertMaterial({ color: "#4a453d", side: THREE.DoubleSide })));
   group.add(new THREE.Mesh(mergeGeometries(lenses), new THREE.MeshBasicMaterial({ vertexColors: true })));
-  const numbers = canvasTexture(128 * colours.length, 128, (c) => {
+  const wide = readings ? 380 : 128;
+  const numbers = canvasTexture(wide * colours.length, 128, (c) => {
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.font = `800 118px ${theme.heading}`;
     colours.forEach((colour, i) => {
-      c.fillStyle = i === head ? `rgb(${colour})` : "#1c1a17";
-      c.fillRect(i * 128 + 4, 4, 120, 120);
-      c.fillStyle = i === head ? theme.stage : "#a9a294";
-      c.fillText(String(i + 1), i * 128 + 64, 70);
+      const lit = i === head;
+      if (readings) {
+        c.fillStyle = "#1c1a17";
+        c.fillRect(i * wide + 4, 4, wide - 8, 120);
+        c.font = `600 68px ${theme.value}`;
+        c.fillStyle = lit ? theme.chalk : "#a9a294";
+        c.fillText(readings[i], i * wide + 250, 68);
+      }
+      c.font = `800 118px ${theme.heading}`;
+      c.fillStyle = lit ? `rgb(${colour})` : "#1c1a17";
+      c.fillRect(i * wide + 4, 4, 120, 120);
+      c.fillStyle = lit ? theme.stage : "#a9a294";
+      c.fillText(String(i + 1), i * wide + 64, 70);
     });
   });
   group.add(new THREE.Mesh(mergeGeometries(plates), new THREE.MeshBasicMaterial({ map: numbers, transparent: true })));
   return group;
 }
 
-/** Everything except the rig, which changes with the head. */
-export function buildSet(layout: Layout, theme: Theme) {
-  const size = dimensions(layout);
+// ---- Scenery for the acts. Lit parts stay beside or above the beams, never behind them. --------
+
+const LINEN = "#b9ad94";
+
+function painted(geometry: THREE.BufferGeometry, colour: THREE.ColorRepresentation, light: (x: number, y: number, z: number) => number) {
+  const base = new THREE.Color(colour);
+  const { position } = geometry.attributes;
+  const paint = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) {
+    const strength = light(position.getX(i), position.getY(i), position.getZ(i));
+    paint.set([base.r * strength, base.g * strength, base.b * strength], i * 3);
+  }
+  geometry.setAttribute("color", new THREE.BufferAttribute(paint, 3));
+  return geometry;
+}
+const bySelf = () => new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+
+/** Act 1: the bare bulb left burning on an empty stage, and the brick it lights. */
+function workingLight(d: Dimensions): THREE.Object3D {
   const group = new THREE.Group();
-  const { sides, flats, top } = curtains(size, theme);
-  group.add(floor(size), frontEdge(size), platforms(layout, size), walls(size), ...sides, ...flats, top);
+  const x = -(d.half - 0.75);
+  const z = d.front - 1.9;
+  const stand = mergeGeometries([
+    new THREE.CylinderGeometry(0.05, 0.05, 3.6, 10).translate(x, 1.8, z),
+    new THREE.CylinderGeometry(0.42, 0.5, 0.12, 20).translate(x, 0.06, z),
+    ...[0, 1, 2].map((i) => new THREE.TorusGeometry(0.3, 0.02, 6, 24).rotateY((i * Math.PI) / 3).translate(x, 4, z)),
+  ]);
+  group.add(new THREE.Mesh(stand, new THREE.MeshLambertMaterial({ color: "#6d5a42" })));
+  group.add(new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14).translate(x, 4, z), new THREE.MeshBasicMaterial({ color: "#ffe9c4" })));
+  // Light on the wall is painted, and gone before the beams begin.
+  const glow = canvasTexture(256, 256, (c) => {
+    const fall = c.createRadialGradient(128, 128, 0, 128, 128, 128);
+    fall.addColorStop(0, "rgba(255,196,107,0.42)");
+    fall.addColorStop(0.45, "rgba(255,196,107,0.13)");
+    fall.addColorStop(1, "rgba(255,196,107,0)");
+    c.fillStyle = fall;
+    c.fillRect(0, 0, 256, 256);
+  });
+  const wall = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.4, 8.5),
+    new THREE.MeshBasicMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  wall.position.set(x - 0.9, 4.2, d.back + 0.02);
+  return group.add(wall);
+}
+
+/** Act 1: a ladder nobody has cleared away. */
+function ladder(d: Dimensions): THREE.Object3D {
+  const height = d.top - 2.4;
+  const parts = [-0.36, 0.36].map((x) => box(0.09, height, 0.09, x, height / 2, 0));
+  for (let y = 0.5; y < height; y += 0.52) parts.push(box(0.72, 0.07, 0.07, 0, y, 0));
+  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshLambertMaterial({ color: "#8a6a44" }));
+  mesh.rotation.set(-0.16, 0, 0.05);
+  mesh.position.set(d.half - 0.85, 0, d.front - 1.9);
+  return mesh;
+}
+
+/** Act 2: long gauze hung in layers down both sides. */
+function gauze(d: Dimensions): THREE.Object3D {
+  const group = new THREE.Group();
+  const layers = 4;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < layers; i++) {
+      const width = 2.6;
+      const deep = i / (layers - 1);
+      // The cloth hangs free, so its lower end narrows and drifts outwards.
+      const cloth = drape(width, d.top + 1, 5, LINEN, (u, v) => (0.5 - 0.3 * deep) * (0.35 + 0.65 * v) * (0.4 + 0.6 * (side < 0 ? 1 - u : u)));
+      const { position } = cloth.geometry.attributes;
+      for (let k = 0; k < position.count; k++) {
+        const fall = Math.min(1, -position.getY(k) / (d.top + 1));
+        position.setX(k, position.getX(k) * (1 - 0.45 * fall ** 2) + side * 0.7 * fall ** 2);
+      }
+      cloth.position.set(side * (d.half + 0.5 - 0.62 * i), d.top + 1, d.front - 2.2 + (d.back + 0.6 - d.front + 2.2) * deep);
+      group.add(cloth);
+    }
+  }
+  return group;
+}
+
+
+/** Act 5: a turning floor of ringed boards, with bulbs round its rim. */
+function revolve(d: Dimensions): THREE.Object3D {
+  const group = new THREE.Group();
+  const radius = d.half * 1.9;
+  const centre = d.front + 0.9 - radius;
+  const boards = canvasTexture(2048, 2048, (c) => {
+    c.fillStyle = DARK;
+    c.fillRect(0, 0, 2048, 2048);
+    const lit = c.createRadialGradient(1024, 1024, 1024 * (1 - 2.4 / radius), 1024, 1024, 1024);
+    lit.addColorStop(0, DARK);
+    lit.addColorStop(1, "#54402a");
+    c.fillStyle = lit;
+    c.fillRect(0, 0, 2048, 2048);
+    c.strokeStyle = "rgba(0,0,0,0.75)";
+    c.lineWidth = 3;
+    for (let r = 1024; r > 0; r -= (0.75 / radius) * 1024) {
+      c.beginPath();
+      c.arc(1024, 1024, r, 0, 7);
+      c.stroke();
+    }
+  });
+  const top = new THREE.Mesh(new THREE.CircleGeometry(radius, 160).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: boards }));
+  top.position.set(0, 0, centre);
+  const face = painted(new THREE.CylinderGeometry(radius, radius, 1.6, 200, 4, true).translate(0, -0.8, 0), "#3a2b1c", (_, y) => 1 + y * 0.45);
+  const nosing = new THREE.TorusGeometry(radius, 0.08, 8, 200).rotateX(Math.PI / 2);
+  const wood = new THREE.Mesh(face, bySelf());
+  const brass = new THREE.Mesh(nosing, new THREE.MeshBasicMaterial({ color: "#7d5c38" }));
+  wood.position.z = brass.position.z = centre;
+  const bulbs: THREE.BufferGeometry[] = [];
+  for (let i = -14; i <= 14; i++) {
+    const turn = (i / 14) * Math.asin(Math.min(0.99, (d.half + 1) / radius));
+    bulbs.push(new THREE.SphereGeometry(0.09, 10, 8).translate(Math.sin(turn) * (radius + 0.05), 0.08, centre + Math.cos(turn) * (radius + 0.05)));
+  }
+  group.add(top, wood, brass, new THREE.Mesh(mergeGeometries(bulbs), new THREE.MeshBasicMaterial({ color: "#d9a55c" })));
+  return group;
+}
+
+/** Act 5: posts standing in a half circle, joined by two hoops. Only the outer ones are lit. */
+function colonnade(d: Dimensions): THREE.Object3D {
+  const wide = d.half + 0.2;
+  const deep = d.front - 1.4 - (d.back + 0.6);
+  const at = (turn: number, y: number) => new THREE.Vector3(Math.sin(turn) * wide, y, d.front - 1.4 - Math.cos(turn) * deep);
+  const height = d.top - 2.6;
+  const posts: THREE.BufferGeometry[] = [];
+  const count = 16;
+  for (let i = 0; i < count; i++) {
+    const p = at((i / (count - 1) - 0.5) * Math.PI, 0);
+    posts.push(new THREE.CylinderGeometry(0.15, 0.19, height, 12, 24).translate(p.x, height / 2, p.z));
+    posts.push(new THREE.CylinderGeometry(0.3, 0.3, 0.2, 12, 1).translate(p.x, height - 0.1, p.z));
+  }
+  const line = new THREE.CatmullRomCurve3(Array.from({ length: 40 }, (_, i) => at((i / 39 - 0.5) * Math.PI, 0)));
+  const hoops = [height, height - 0.8].map((y, i) => new THREE.TubeGeometry(line, 120, i ? 0.07 : 0.14, 8).translate(0, y, 0));
+  const parts = mergeGeometries([...posts, ...hoops]);
+  const light = (x: number, y: number) => {
+    const side = Math.min(1, Math.max(0, (Math.abs(x) / wide - 0.8) / 0.2));
+    return 0.03 + 0.9 * side * (0.45 + 0.55 * (1 - y / height));
+  };
+  return new THREE.Mesh(painted(parts, "#8a6a3c", light), bySelf());
+}
+
+/** Everything except the rig, which changes with the head. */
+export function buildSet(layout: Layout, theme: Theme, act: Act = "house") {
+  const size = dimensions(layout, act);
+  const group = new THREE.Group();
+  const { sides, flats, top } = act === 2 ? curtains(size, theme, LINEN, "#8d8474") : curtains(size, theme);
+  const round = act === 5;
+  group.add(round ? revolve(size) : new THREE.Group().add(floor(size), frontEdge(size)));
+  group.add(platforms(layout, size), walls(size, act === "house" || act === 1), ...sides, ...flats, top);
+  if (act === 1) group.add(workingLight(size), ladder(size));
+  if (act === 2) group.add(gauze(size));
+  if (round) group.add(colonnade(size));
   return { group, size, sides, flats };
 }

@@ -91,6 +91,52 @@ export const beam = {
       float line = smoothstep(0.78, 0.86, abs(off)) * (1.0 - smoothstep(0.92, 1.0, abs(off)));
       gl_FragColor = vec4(high, line * 0.85);
     }`,
+  /** One hairline beside a faint beam, to show where it goes. Always the same strength, whatever the weight. */
+  hairline: `
+    uniform vec3 high;
+    varying float shown, off;
+    void main() {
+      gl_FragColor = vec4(high, smoothstep(0.8, 0.88, off) * (1.0 - smoothstep(0.92, 1.0, off)) * 0.55);
+    }`,
+};
+
+/** A strip of bars, up for positive and down for negative. Height is linear in the value. */
+export const strip = {
+  vertex: `
+    attribute float line;
+    varying vec2 at;
+    varying float row;
+    void main() {
+      at = uv;
+      row = line;
+      gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    }`,
+  fragment: `
+    uniform sampler2D values; // one line per character, value / full height
+    uniform float bars, lines;
+    uniform vec3 back, middle, ink;
+    varying vec2 at;
+    varying float row;
+    void main() {
+      vec2 room = vec2(at.x * 1.06 - 0.03, (at.y - 0.5) * 2.24);
+      vec3 colour = back;
+      if (room.x > 0.0 && room.x < 1.0) {
+        float bar = floor(room.x * bars);
+        float value = texture2D(values, vec2((bar + 0.5) / bars, (row + 0.5) / lines)).r;
+        float along = fract(room.x * bars);
+        float high = room.y * sign(value);
+        // Edges are blended over one screen pixel, so narrow bars stay even.
+        float side = fwidth(room.x) * bars;
+        float step = fwidth(room.y);
+        float inside = smoothstep(0.14 - side / 2.0, 0.14 + side / 2.0, along) * (1.0 - smoothstep(0.86 - side / 2.0, 0.86 + side / 2.0, along));
+        inside *= step > 0.0 ? clamp(high / step + 0.5, 0.0, 1.0) * clamp((min(abs(value), 1.0) - high) / step + 0.5, 0.0, 1.0) : 0.0;
+        // A bar that goes past the scale has a gap near its end.
+        if (abs(value) > 1.0 && high > 0.7 && high < 0.86) inside = 0.0;
+        if (abs(room.y) < 0.035) colour = middle;
+        colour = mix(colour, ink, inside);
+      }
+      gl_FragColor = vec4(colour, 1.0);
+    }`,
 };
 
 /** Fixed-strength light on the floor. It marks the active head and never depends on a weight. */

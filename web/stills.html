@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>Stills preview (not published)</title>
+  </head>
+  <body>
+    <nav id="stills" aria-label="Stills, preview only"></nav>
+    <header class="masthead">
+      <h1>Inside a GPT</h1>
+      <p>A small model trained on Shakespeare reads your text and predicts the <strong>next character</strong>.</p>
+      <fieldset class="choice" id="view"><legend>View</legend></fieldset>
+    </header>
+
+    <section aria-label="Your text">
+      <div class="composer">
+        <label for="text">Your text</label>
+        <textarea id="text" rows="1" spellcheck="false" autocapitalize="off"></textarea>
+        <button id="load">Load model (24 MB)</button>
+      </div>
+      <div class="starters">
+        <span>Try a starter:</span>
+        <span id="starters"></span>
+        <span id="source"></span>
+      </div>
+    </section>
+
+    <main data-view="3d">
+      <div class="stage-frame">
+        <div id="stage" tabindex="0" role="img"></div>
+        <div class="surtitle"><span id="act"></span><strong id="caption"></strong></div>
+        <div class="front">
+          <div id="lead"><span id="lead-name"></span><svg role="img" aria-labelledby="lead-name"></svg></div>
+          <p id="note"></p>
+        </div>
+      </div>
+      <div class="bar-row playback">
+        <button id="play">Pause</button>
+        <button id="skip">Skip to the bars</button>
+        <button class="quiet" id="back">← Step</button>
+        <button class="quiet" id="forward">Step →</button>
+        <button class="quiet" id="replay">Replay</button>
+        <fieldset class="choice" id="scenes"><legend>Scene</legend></fieldset>
+        <fieldset class="choice" id="head"><legend>Head</legend></fieldset>
+      </div>
+      <div class="cue-card caption">
+        <div>
+          <p id="character"></p>
+          <p id="pattern"></p>
+        </div>
+        <button id="brighten" hidden>Brighten faint heads</button>
+        <button id="finish" hidden>Finish this word</button>
+      </div>
+      <details>
+        <summary>Controls and legend</summary>
+        <p id="panel"></p>
+      </details>
+    </main>
+    <script type="module" src="/src/scene/stills.ts"></script>
+  </body>
+</html>

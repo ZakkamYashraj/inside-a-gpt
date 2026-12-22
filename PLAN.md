@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-**Milestones 1, 2 and 3 are complete** (2026-12-22). Milestone 4 has not started. The model source is `../Mini-GPT`, read-only.
+**Milestones 1, 2 and 3 are complete** (2026-12-22). Milestone 4 has an approved storyboard (section 8); its first stills are being reviewed. The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 
@@ -252,6 +252,40 @@ resolution, ran at 95 fps. Decisions made on the way:
 - Zoom narrows the view instead of moving the camera, so it cannot create new overlaps.
 - Weak beams are honestly faint. The page says how many are too faint to see, and outlines the
   one pointed at without changing its brightness.
+
+**Milestone 4 storyboard (approved 2026-12-22).** The *lead* is the last character, because the
+prediction is read from its vector.
+
+| Scene | Length | What the Trace gives |
+|---|---:|---|
+| Entrance: characters walk on | 1.8 s | `text`, `ids` |
+| Strips: each character becomes a list of numbers | 1.4 s | `residuals[0]`, letter and position already added |
+| Block 1 | 3.4 s | `attention`, `attn_out`, `mlp_out` |
+| Blocks 2 to 5 | 3.0 s each | the same |
+| Block 6 | 2.4 s | the same |
+| Finale: ten bars and "everything else" | 3.0 s | softmax of the last row of `logits` |
+
+That is 24 s, then the show waits for a pick. A repeat takes 5.0 s: walk on 0.8, new strip 0.4, six
+blocks at 0.4 each, bars 1.4.
+
+- **Captions:** one per act, at most 8 words, for people who know nothing about AI. They say what
+  the data shows, never why. Feed-forward is "each character updates on its own"; its technical
+  name appears only in the panel.
+- **Head shown:** the one with the strongest single beam from the lead. The screen says so.
+- **Beams** grow in length, never in brightness. Repeats cut between beams, with no cross-fade and
+  fewer than three flashes per second.
+- **Acts** differ in set, camera and entrance, never in colour, which already means "head".
+- **First pick:** all ten are saved as real runs and one is loaded when picked, so the first repeat
+  needs no model. Earlier characters cannot see a later one, so only the new character's values
+  are stored.
+- **"Finish this word"** repeats top choices up to a space or line break, 16 characters at most.
+  The first gets the 5 s repeat and later ones about 1.5 s.
+- **Automatic flight:** once per visit, only while the stage is on screen and the tab is active.
+  Skip is visible from the first frame.
+- **Reduced motion:** the same beats as still pictures with a fixed camera.
+- **Limits:** past 64 characters the show continues in 2D. At 256, picking stops. Both say why.
+- **Brighten**, in 3D, scales to the selected character's strongest beam, and is offered when that
+  is under 0.25. Rows keep their line breaks when a character joins.
 
 ## 9. Biggest risks
 

@@ -7,7 +7,7 @@ import pytest
 
 from export import model_source, tolerances
 from export.compare import compare, session
-from export.make_web_assets import PUBLIC, saved_run
+from export.make_web_assets import PICKS, PUBLIC, SAVED_TEXT, newest, run, saved_picks, saved_run
 
 MODEL = PUBLIC / "model" / "model.fp16.onnx"
 
@@ -21,6 +21,28 @@ def test_saved_run_is_the_real_model():
     for name, where in header["arrays"].items():
         part = slice(where["offset"], where["offset"] + int(np.prod(where["shape"])))
         assert np.abs(saved[part] - live[part]).max() <= tolerances.LIMITS["float32"][name], name
+
+
+def test_saved_picks_are_real_runs():
+    """Each file is the new character's part of a full run, and the rest of that run is the saved one."""
+    limits = tolerances.LIMITS["float32"]
+    model, tok, _ = model_source.load()
+    ids = tok.encode(SAVED_TEXT)
+    before = run(model, ids)
+    files = {int(p.stem): np.fromfile(p, dtype="<f4") for p in (PUBLIC / "saved" / "picks").glob("*.bin")}
+    assert set(files) == set(saved_picks()) and len(files) == PICKS
+    assert sum(f.nbytes for f in files.values()) < 8e6
+    n = len(ids)
+    for i, saved in files.items():
+        full = run(model, ids + [i])
+        for name, array in full.items():
+            earlier = array[:n] if name == "logits" else array[:, :, :n, :n] if name == "attention" else array[:, :n]
+            assert np.abs(earlier - before[name]).max() <= limits[name], name
+        at = 0
+        for name, part in newest(full).items():
+            assert np.abs(saved[at : at + part.size].reshape(part.shape) - part).max() <= limits[name], name
+            at += part.size
+        assert at == saved.size
 
 
 @pytest.mark.skipif(not MODEL.exists(), reason="web model not built")
