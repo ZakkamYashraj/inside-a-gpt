@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-**Milestones 1 and 2 are complete** (2026-12-22). Milestone 3 is built and tested locally, not yet published. The model source is `../Mini-GPT`, read-only.
+**Milestones 1, 2 and 3 are complete** (2026-12-22). Milestone 4 has not started. The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 
@@ -238,7 +238,8 @@ the Trace, and a second visit downloads neither the model nor the runtime. At 25
 redrawing after a key, head change or zoom took about 8 ms on the development machine. Phone
 layout was checked in Edge's phone emulation, not on a real phone.
 
-**Milestone 3 results (local only).** Every drawn beam equals the Trace for all 36 heads and all
+**Milestone 3 results.** The 3D stage is live and passes the browser tests there; the float32 check
+runs locally only. Every drawn beam equals the Trace for all 36 heads and all
 33 characters of the saved run, and the centre line of the strongest beam is the head's colour
 times the weight, to within one screen level. Orbiting on Intel UHD Graphics (144 Hz screen,
 1152 by 532 stage) ran at 144 fps with 33 characters and 144 fps with 64; at twice the resolution
