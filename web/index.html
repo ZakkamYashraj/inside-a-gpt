@@ -3,27 +3,78 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Inside a GPT: test page</title>
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="data:," />
+    <title>Inside a GPT</title>
   </head>
   <body>
-    <h1>Inside a GPT</h1>
-    <p>Test page. A small model trained on Shakespeare predicts the <strong>next character</strong>.</p>
-    <label for="text">Your text</label>
-    <textarea id="text" rows="3" placeholder="To be, or not to b" disabled></textarea>
-    <p id="count"></p>
-    <p id="problem" role="alert"></p>
-    <p id="size"></p>
-    <button id="load" disabled>Load model</button>
-    <p id="status" role="status"></p>
+    <header>
+      <h1>Inside a GPT</h1>
+      <p>A small model trained on Shakespeare reads your text and predicts the <strong>next character</strong>.</p>
+    </header>
 
-    <h2 id="source"></h2>
-    <p id="tokens"></p>
-    <h3>Probability of the next character</h3>
-    <table><tbody id="next"></tbody></table>
-    <h3>Attention from the last character</h3>
-    <select id="block" aria-label="Block"></select>
-    <select id="head" aria-label="Head"></select>
-    <table><tbody id="attention"></tbody></table>
+    <section aria-label="Your text">
+      <label for="text">Your text</label>
+      <textarea id="text" rows="2" placeholder="To be, or not to b" spellcheck="false" autocapitalize="off" disabled></textarea>
+      <div class="bar-row">
+        <button id="load" disabled>Load model</button>
+        <span id="count"></span>
+      </div>
+      <p id="size"></p>
+      <p id="status" role="status"></p>
+      <progress id="progress" max="100" hidden></progress>
+      <p id="problem" role="alert"></p>
+    </section>
+
+    <p id="source" class="cue-card"></p>
+
+    <main>
+      <section class="attention" aria-labelledby="attention-title">
+        <h2 id="attention-title">Where each character looks</h2>
+        <p>Read one row across: it shows how that character shares its attention among itself and the characters before it. Each row adds up to 1.</p>
+        <fieldset class="choice" id="block"><legend>Block</legend></fieldset>
+        <fieldset class="choice" id="head"><legend>Head</legend></fieldset>
+
+        <p class="axis">Columns: the character it looks at →</p>
+        <div class="map">
+          <p class="axis rows">Rows: the character doing the looking →</p>
+          <div class="map-room">
+            <div id="map" tabindex="0" role="application" aria-label="Attention heatmap. Arrow keys move between cells; hold Shift to move ten."></div>
+          </div>
+        </div>
+        <div id="under-map"></div>
+        <div class="bar-row">
+          <button id="zoom" aria-pressed="false" hidden>Zoom in</button>
+          <span id="hint"></span>
+        </div>
+
+        <div class="legend">
+          <div class="ramp">
+            <span>Weight</span>
+            <span class="gradient"></span>
+            <span class="ticks"><span>0</span><span id="middle"></span><span id="top"></span></span>
+          </div>
+          <div class="blocked"><span class="swatch"></span>Blocked: a character cannot look at later ones</div>
+        </div>
+        <p id="scale-note"></p>
+        <label class="toggle"><input type="checkbox" id="brighten" /> Brighten faint heads</label>
+      </section>
+
+      <div class="side">
+        <section class="readout cue-card" id="readout" aria-live="polite" aria-label="Selected cell"></section>
+
+        <section aria-labelledby="sentence-title">
+          <h2 id="sentence-title">The text</h2>
+          <p class="key"><span class="ch looking">a</span> doing the looking <span class="ch looked">b</span> being looked at</p>
+          <div id="sentence"></div>
+        </section>
+
+        <section aria-labelledby="next-title">
+          <h2 id="next-title">Next character after this text</h2>
+          <ol id="next"></ol>
+        </section>
+      </div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

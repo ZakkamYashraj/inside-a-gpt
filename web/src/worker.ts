@@ -1,55 +1,48 @@
 /** Runs the model off the main thread, so the page never freezes. */
 import * as ort from "onnxruntime-web/wasm";
-import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
+import { fetchStored, removeOld, type Asset } from "./assets";
 import { OUTPUT_NAMES, type OutputName, type Tensor } from "./trace";
 
 export type Request =
-  | { type: "load"; id: number; url: string; bytes?: number; sha256?: string }
+  | { type: "load"; id: number; model: Asset; runtime: Asset }
   | { type: "run"; id: number; ids: number[] };
 
 export type Reply =
-  | { type: "progress"; id: number; received: number }
+  | { type: "progress"; id: number; percent: number }
   | { type: "loaded"; id: number }
   | { type: "result"; id: number; outputs: Record<OutputName, Tensor>; ms: number }
   | { type: "error"; id: number; message: string };
 
 // One thread: GitHub Pages cannot send the headers that more threads would need.
 ort.env.wasm.numThreads = 1;
-ort.env.wasm.wasmPaths = { wasm: wasmUrl };
 
 const scope = self as unknown as Worker;
 let session: ort.InferenceSession | undefined;
 
-async function download(request: Extract<Request, { type: "load" }>): Promise<Uint8Array> {
-  const response = await fetch(request.url);
-  if (!response.ok || !response.body) throw new Error(`Model download failed (${response.status})`);
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    scope.postMessage({ type: "progress", id: request.id, received } satisfies Reply);
-  }
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  if (request.sha256) {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    const hex = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
-    if (hex !== request.sha256) throw new Error("The downloaded model is damaged or out of date. Reload the page.");
-  }
-  return bytes;
+/** Fetch both large files, reporting how much of the two together has arrived. */
+async function load(request: Extract<Request, { type: "load" }>): Promise<void> {
+  const { model, runtime } = request;
+  // Without both checksums (the test's own model) leave what is stored alone.
+  if (model.sha256) await removeOld([model, runtime]);
+  const total = model.bytes + runtime.bytes;
+  const received = [0, 0];
+  let last = -1;
+  const files = await Promise.all(
+    [model, runtime].map((asset, i) =>
+      fetchStored(asset, (bytes) => {
+        received[i] = bytes;
+        const percent = Math.min(100, Math.floor((100 * (received[0] + received[1])) / total));
+        if (percent !== last) scope.postMessage({ type: "progress", id: request.id, percent: (last = percent) } satisfies Reply);
+      }),
+    ),
+  );
+  ort.env.wasm.wasmBinary = files[1].buffer;
+  session = await ort.InferenceSession.create(files[0], { executionProviders: ["wasm"] });
 }
 
 async function handle(request: Request): Promise<void> {
   if (request.type === "load") {
-    session = await ort.InferenceSession.create(await download(request), { executionProviders: ["wasm"] });
+    await load(request);
     scope.postMessage({ type: "loaded", id: request.id } satisfies Reply);
     return;
   }

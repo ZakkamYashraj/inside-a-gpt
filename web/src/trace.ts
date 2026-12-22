@@ -39,12 +39,18 @@ export function top(probabilities: number[], k: number): { id: number; p: number
     .slice(0, k);
 }
 
-/** What one head at one block gives from token `to` to every token. */
-export function attentionRow(trace: Trace, block: number, head: number, to: number): Float32Array {
+/** One head at one block: T x T, row by row. Row = the token looking. */
+export function attentionMatrix(trace: Trace, block: number, head: number): Float32Array {
   const { data, shape } = trace.outputs.attention;
   const [, heads, T] = shape;
-  const start = ((block * heads + head) * T + to) * T;
-  return data.subarray(start, start + T);
+  const start = (block * heads + head) * T * T;
+  return data.subarray(start, start + T * T);
+}
+
+/** What one head at one block gives from token `to` to every token. */
+export function attentionRow(trace: Trace, block: number, head: number, to: number): Float32Array {
+  const T = trace.outputs.attention.shape[2];
+  return attentionMatrix(trace, block, head).subarray(to * T, (to + 1) * T);
 }
 
 export function visible(char: string): string {

@@ -1,11 +1,17 @@
-/** A bare test page: proof that real values reach the browser. Visuals come later. */
+/** The 2D view: everything on screen comes from one Trace. */
+import { isStored, removeOld, type Asset } from "./assets";
 import { ModelClient } from "./model";
 import { fetchOk, loadSavedTrace } from "./saved";
+import { readTheme } from "./theme";
 import { CharTokenizer } from "./tokenizer";
-import { attentionRow, nextCharacterProbabilities, top, visible, type Trace } from "./trace";
+import { attentionMatrix, attentionRow, nextCharacterProbabilities, top, visible, type Trace } from "./trace";
+import { characterName, exactWeight, headTop, percent } from "./view/format";
+import { Heatmap, type Cell } from "./view/heatmap";
+import runtimeUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import "./style.css";
 
-declare const __COMPRESSED_BYTES__: number;
+declare const __RUNTIME__: { bytes: number; compressed: number; sha256: string };
+declare const __MODEL_COMPRESSED__: number;
 
 const BASE = import.meta.env.BASE_URL;
 const MAX_TOKENS = 256;
@@ -13,62 +19,167 @@ const MAX_TOKENS = 256;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = $<HTMLTextAreaElement>("text");
 const loadButton = $<HTMLButtonElement>("load");
-const blockSelect = $<HTMLSelectElement>("block");
-const headSelect = $<HTMLSelectElement>("head");
+const zoomButton = $<HTMLButtonElement>("zoom");
+const brighten = $<HTMLInputElement>("brighten");
+const sentence = $("sentence");
 
 let tokenizer: CharTokenizer;
-let info: { file: string; bytes: number; sha256: string };
+let model: Asset & { sha256: string };
+let runtime: Asset & { sha256: string };
 let shown: Trace;
+let characters: string[] = [];
+let heatmap: Heatmap;
+let selected: Cell = { row: 0, col: 0 };
+let block = 0;
+let head = 0;
 let client: ModelClient | undefined;
 let loading: Promise<ModelClient> | undefined;
 
-const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1) + " MB";
+const absolute = (url: string) => new URL(url, document.baseURI).href;
 const status = (text: string) => ($("status").textContent = text);
 
-function render(trace: Trace, ms?: number): void {
+function element(tag: string, text = "", className = ""): HTMLElement {
+  const made = document.createElement(tag);
+  made.textContent = text;
+  made.className = className;
+  return made;
+}
+
+/** A new run: rebuild the text and the bars, then look from the last character. */
+function showTrace(trace: Trace, ms?: number): void {
   shown = trace;
-  const characters = Array.from(trace.text);
+  characters = Array.from(trace.text);
   $("source").textContent =
     trace.source === "saved"
       ? "Saved run from the real model (computed in advance with PyTorch)"
       : `Live run in your browser${ms === undefined ? "" : ` (${ms.toFixed(0)} ms)`}`;
-  $("tokens").textContent = characters.map(visible).join(" ");
 
-  const probabilities = nextCharacterProbabilities(trace);
-  const best = top(probabilities, 10);
-  const rest = 1 - best.reduce((sum, b) => sum + b.p, 0);
-  $("next").replaceChildren(
-    ...best.map((b) => row(visible(tokenizer.chars[b.id]), b.p)),
-    row("everything else", Math.max(0, rest)),
+  sentence.replaceChildren(
+    ...characters.flatMap((c) => {
+      const tile = element("span", visible(c), "ch");
+      return c === "\n" ? [tile, element("br")] : [tile];
+    }),
   );
+  showNext(trace);
 
   const to = characters.length - 1;
-  const weights = attentionRow(trace, blockSelect.selectedIndex, headSelect.selectedIndex, to);
-  $("attention").replaceChildren(...characters.map((c, i) => row(`${i + 1}. ${visible(c)}`, weights[i])));
+  const row = attentionRow(trace, block, head, to);
+  showMatrix();
+  heatmap.select({ row: to, col: row.indexOf(Math.max(...row)) });
+  showZoomControls();
 }
 
-function row(label: string, value: number): HTMLTableRowElement {
-  const tr = document.createElement("tr");
-  tr.insertCell().textContent = label;
-  tr.insertCell().textContent = value.toFixed(4);
-  return tr;
+function showNext(trace: Trace): void {
+  const probabilities = nextCharacterProbabilities(trace);
+  const best = top(probabilities, 10);
+  const rest = Math.max(0, 1 - best.reduce((sum, b) => sum + b.p, 0));
+  const bar = (label: string, p: number, className = "") => {
+    const item = element("li", "", className);
+    item.dataset.p = String(p);
+    const track = element("span", "", "track");
+    const fill = element("span", "", "fill");
+    fill.style.width = `${p * 100}%`;
+    track.append(fill);
+    item.append(element("span", label, "label"), track, element("span", percent(p), "p"));
+    return item;
+  };
+  $("next").replaceChildren(
+    ...best.map((b) => bar(characterName(tokenizer.chars[b.id]), b.p)),
+    bar("everything else", rest, "rest"),
+  );
 }
 
-/** Download the model once, the first time it is wanted. */
+/** Draw the chosen block and head, and say what the colour scale is. */
+function showMatrix(): void {
+  const matrix = attentionMatrix(shown, block, head);
+  const scaleTop = brighten.checked ? headTop(matrix, characters.length) : 1;
+  heatmap.setData(matrix, characters, scaleTop);
+  $("middle").textContent = (scaleTop / 2).toFixed(brighten.checked ? 3 : 1);
+  $("top").textContent = brighten.checked ? scaleTop.toFixed(3) : "1";
+  $("scale-note").textContent = brighten.checked
+    ? `Scale changes with the head: full colour now means ${scaleTop.toFixed(3)} or more, the largest weight in this head below the first row. Do not compare colours between heads.`
+    : "Same scale, 0 to 1, for every block and head, so colours can be compared.";
+}
+
+/** The readout and the two highlighted characters. */
+function showCell(cell: Cell): void {
+  selected = cell;
+  const { row, col } = cell;
+  const blocked = col > row;
+  const weight = attentionRow(shown, block, head, row)[col];
+  const list = element("dl");
+  const line = (term: string, value: string, className = "") =>
+    list.append(element("dt", term), element("dd", value, className));
+  line("Looking", `${characterName(characters[row])}, character ${row + 1}`, "from");
+  line("Looks at", `${characterName(characters[col])}, character ${col + 1}`, "to");
+  if (blocked) {
+    line("Weight", "Blocked", "weight");
+    line("", `Character ${col + 1} comes later, so character ${row + 1} cannot look at it.`);
+  } else {
+    line("Weight", exactWeight(weight), "weight");
+    line("", `${percent(weight)} of this character's attention`);
+  }
+  $("readout").replaceChildren(list);
+
+  const tiles = sentence.querySelectorAll<HTMLElement>(".ch");
+  tiles.forEach((tile) => tile.classList.remove("looking", "looked"));
+  tiles[row].classList.add("looking");
+  tiles[col].classList.add("looked");
+  // Keep the looked-at character in view inside the text box, without moving the page.
+  const tile = tiles[col];
+  if (tile.offsetTop < sentence.scrollTop || tile.offsetTop + tile.offsetHeight > sentence.scrollTop + sentence.clientHeight) {
+    sentence.scrollTop = tile.offsetTop - sentence.clientHeight / 2;
+  }
+}
+
+function showZoomControls(): void {
+  zoomButton.hidden = !heatmap.canZoom;
+  const tiny = heatmap.cellSize < 8;
+  $("hint").textContent = tiny ? "The cells are small at this length. Zoom in to pick single ones, or use the arrow keys." : "";
+}
+
+function chooser(id: string, name: string, count: number, onChoose: (i: number) => void): void {
+  for (let i = 0; i < count; i++) {
+    const label = element("label");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = id;
+    radio.checked = i === 0;
+    radio.setAttribute("aria-label", `${name} ${i + 1}`);
+    radio.addEventListener("change", () => {
+      onChoose(i);
+      showMatrix();
+      showCell(selected);
+    });
+    label.append(radio, element("span", String(i + 1)));
+    $(id).append(label);
+  }
+}
+
+/** Download the model and runtime once, the first time they are wanted. */
 function loadModel(otherUrl?: string): Promise<ModelClient> {
   loading ??= (async () => {
     // The checksum belongs to the published model; the test may load another file.
-    const url = otherUrl ?? `${BASE}model/${info.file}`;
-    const sha256 = otherUrl ? undefined : info.sha256;
+    const wanted = otherUrl ? { url: absolute(otherUrl), bytes: model.bytes } : model;
     loadButton.disabled = true;
+    status("Loading the model…");
+    const bar = $<HTMLProgressElement>("progress");
     const next = new ModelClient();
-    await next.load(
-      url,
-      (received) => status(`Downloading model: ${megabytes(received)} of ${megabytes(info.bytes)}`),
-      sha256,
-    );
+    try {
+      await next.load(wanted, runtime, (done) => {
+        bar.hidden = false;
+        bar.value = done;
+        status(`Loading model and runtime: ${done}%`);
+      });
+    } catch (error) {
+      next.stop();
+      throw error;
+    } finally {
+      bar.hidden = true;
+    }
     status("Model ready.");
     loadButton.textContent = "Model loaded";
+    $("size").textContent = "";
     return (client = next);
   })().catch((error: Error) => {
     loading = undefined; // allow another try
@@ -82,8 +193,8 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
 async function runText(text: string): Promise<{ trace: Trace; ms: number }> {
   const encoded = tokenizer.encode(text, MAX_TOKENS);
   if (!encoded.ok) throw new Error(encoded.message);
-  const model = client ?? (await loadModel());
-  const { outputs, ms } = await model.run(encoded.ids);
+  const ready = client ?? (await loadModel());
+  const { outputs, ms } = await ready.run(encoded.ids);
   return { trace: { source: "live", text, ids: encoded.ids, outputs }, ms };
 }
 
@@ -93,12 +204,12 @@ async function refresh(): Promise<void> {
   const text = input.value;
   const encoded = tokenizer.encode(text, MAX_TOKENS);
   $("count").textContent = `${Array.from(text).length} / ${MAX_TOKENS} characters`;
-  $("problem").textContent = encoded.ok || text === "" ? "" : encoded.message;
+  $("problem").textContent = encoded.ok || text === "" ? "" : `${encoded.message}\nThe results below are for the last text it could read.`;
   if (!encoded.ok || busy) return;
   busy = true;
   try {
     const { trace, ms } = await runText(text);
-    render(trace, ms);
+    showTrace(trace, ms);
   } catch (error) {
     status((error as Error).message);
     busy = false;
@@ -108,33 +219,69 @@ async function refresh(): Promise<void> {
   if (input.value !== text) await refresh();
 }
 
+/** Say on the button whether pressing it downloads anything. */
+async function describeDownload(): Promise<void> {
+  await removeOld([model, runtime]);
+  const missing =
+    ((await isStored(model)) ? 0 : __MODEL_COMPRESSED__) + ((await isStored(runtime)) ? 0 : __RUNTIME__.compressed);
+  if (loading) return;
+  if (missing === 0) {
+    loadButton.textContent = "Load model (saved on this device)";
+    $("size").textContent = "The model and its runtime are saved on this device, so nothing more is downloaded.";
+  } else {
+    const size = `about ${Math.round(missing / 1e6)} MB compressed download`;
+    loadButton.textContent = `Load model (${size})`;
+    $("size").textContent = `Typing or pressing the button downloads the model and its runtime: ${size}.`;
+  }
+}
+
 async function start(): Promise<void> {
   const [vocabulary, modelInfo, saved] = await Promise.all([
     fetchOk(`${BASE}tokenizer.json`).then((r) => r.json()),
     fetchOk(`${BASE}model/model.json`).then((r) => r.json()),
     loadSavedTrace(BASE),
+    document.fonts.load('12px "Cue Mono"'), // the canvas cannot redraw itself when a font arrives
   ]);
   tokenizer = new CharTokenizer(vocabulary.chars);
-  info = modelInfo;
+  model = { url: absolute(`${BASE}model/${modelInfo.file}`), bytes: modelInfo.bytes, sha256: modelInfo.sha256 };
+  runtime = { url: absolute(runtimeUrl), bytes: __RUNTIME__.bytes, sha256: __RUNTIME__.sha256 };
 
+  // Beside the map when there is room, otherwise straight under it, where a tapping thumb can see it.
+  const wide = matchMedia("(min-width: 56rem)");
+  const placeReadout = () => (wide.matches ? document.querySelector(".side")!.prepend($("readout")) : $("under-map").append($("readout")));
+  wide.addEventListener("change", placeReadout);
+  placeReadout();
+
+  heatmap = new Heatmap($("map"), readTheme(), showCell);
   const [blocks, heads] = saved.outputs.attention.shape;
-  for (let i = 0; i < blocks; i++) blockSelect.add(new Option(`Block ${i + 1}`));
-  for (let i = 0; i < heads; i++) headSelect.add(new Option(`Head ${i + 1}`));
-
-  const size = `about ${Math.round(__COMPRESSED_BYTES__ / 1e6)} MB compressed download`;
-  loadButton.textContent = `Load model (${size})`;
-  $("size").textContent = `Typing or pressing the button downloads the model and its runtime: ${size}.`;
-  render(saved);
+  chooser("block", "Block", blocks, (i) => (block = i));
+  chooser("head", "Head", heads, (i) => (head = i));
+  await describeDownload();
+  showTrace(saved);
 
   input.addEventListener("input", () => void refresh());
   loadButton.addEventListener("click", () => void loadModel().then(refresh, () => {}));
-  blockSelect.addEventListener("change", () => render(shown));
-  headSelect.addEventListener("change", () => render(shown));
+  brighten.addEventListener("change", showMatrix);
+  zoomButton.addEventListener("click", () => {
+    const zoomed = zoomButton.getAttribute("aria-pressed") !== "true";
+    zoomButton.setAttribute("aria-pressed", String(zoomed));
+    zoomButton.textContent = zoomed ? "Show the whole map" : "Zoom in";
+    heatmap.setZoom(zoomed);
+    showZoomControls();
+  });
+  addEventListener("resize", showZoomControls);
   input.disabled = false;
   loadButton.disabled = false;
 
   // Used by the automated browser test.
-  Object.assign(window, { insideGpt: { load: loadModel, run: runText, shown: () => shown } });
+  Object.assign(window, {
+    insideGpt: {
+      load: loadModel,
+      run: runText,
+      shown: () => shown,
+      cellCentre: (row: number, col: number) => heatmap.cellCentre({ row, col }),
+    },
+  });
 }
 
 start().catch((error: Error) => status(error.message));

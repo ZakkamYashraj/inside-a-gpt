@@ -1,4 +1,5 @@
 /** The page's side of the Web Worker. */
+import type { Asset } from "./assets";
 import type { OutputName, Tensor } from "./trace";
 import type { Reply, Request } from "./worker";
 
@@ -7,12 +8,12 @@ type Result = { outputs: Record<OutputName, Tensor>; ms: number };
 export class ModelClient {
   private worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
   private pending = new Map<number, { resolve(reply: Reply): void; reject(error: Error): void }>();
-  private progress: (received: number) => void = () => {};
+  private progress: (percent: number) => void = () => {};
   private nextId = 0;
 
   constructor() {
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-      if (data.type === "progress") return this.progress(data.received);
+      if (data.type === "progress") return this.progress(data.percent);
       const waiting = this.pending.get(data.id);
       this.pending.delete(data.id);
       if (data.type === "error") waiting?.reject(new Error(data.message));
@@ -32,10 +33,13 @@ export class ModelClient {
     });
   }
 
-  async load(url: string, onProgress: (received: number) => void, sha256?: string): Promise<void> {
+  async load(model: Asset, runtime: Asset, onProgress: (percent: number) => void): Promise<void> {
     this.progress = onProgress;
-    // A worker resolves relative addresses against its own folder, so send a full one.
-    await this.send({ type: "load", id: this.nextId++, url: new URL(url, document.baseURI).href, sha256 });
+    await this.send({ type: "load", id: this.nextId++, model, runtime });
+  }
+
+  stop(): void {
+    this.worker.terminate();
   }
 
   async run(ids: number[]): Promise<Result> {

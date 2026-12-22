@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { gzipSync } from "node:zlib";
@@ -6,13 +7,16 @@ import { defineConfig } from "vite";
 const require = createRequire(import.meta.url);
 const wasm = require.resolve("onnxruntime-web/ort-wasm-simd-threaded.wasm");
 const model = new URL("./public/model/model.fp16.onnx", import.meta.url);
-// GitHub Pages sends both files gzipped, so this is what a visitor really downloads.
-const compressedBytes = gzipSync(readFileSync(wasm)).length + gzipSync(readFileSync(model)).length;
+// GitHub Pages sends both files gzipped, so `compressed` is what a visitor really downloads.
+const measure = (path: string | URL) => {
+  const data = readFileSync(path);
+  return { bytes: data.length, compressed: gzipSync(data).length, sha256: createHash("sha256").update(data).digest("hex") };
+};
 
 export default defineConfig({
   // GitHub Pages serves a project site from /<repository name>/.
   base: "/inside-a-gpt/",
-  define: { __COMPRESSED_BYTES__: compressedBytes },
+  define: { __RUNTIME__: measure(wasm), __MODEL_COMPRESSED__: measure(model).compressed },
   worker: { format: "es" },
   build: { target: "es2022" },
   test: { include: ["tests/**/*.test.ts"] },

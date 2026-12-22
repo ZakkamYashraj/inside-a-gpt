@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-**Milestone 1 is complete** (2026-12-22). Milestone 2 has not started. The model source is `../Mini-GPT`, read-only.
+**Milestone 1 is complete** (2026-12-22). Milestone 2 is built and awaits approval. The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 

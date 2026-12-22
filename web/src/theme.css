@@ -1,0 +1,24 @@
+/* Black Box Theatre. The one place colours and fonts are defined; theme.ts reads them for drawing. */
+@font-face {
+  font-family: "Playbill";
+  src: url("@fontsource-variable/sofia-sans-extra-condensed/files/sofia-sans-extra-condensed-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 1 1000;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Cue Mono";
+  src: url("@fontsource-variable/spline-sans-mono/files/spline-sans-mono-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+:root {
+  --stage: #12110f;
+  --curtain: #5a1a1e;
+  --tungsten: #ffc46b;
+  --chalk: #ede6d6;
+  --cue: #4fa37a;
+  --font-heading: "Playbill", "Arial Narrow", sans-serif;
+  --font-value: "Cue Mono", ui-monospace, Consolas, monospace;
+  --font-text: system-ui, sans-serif;
+}

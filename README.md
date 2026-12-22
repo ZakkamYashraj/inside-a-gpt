@@ -4,16 +4,18 @@ A website that shows what happens inside a small GPT as it predicts the **next c
 You type some text, a model with 10.7 million parameters trained on Shakespeare runs in your
 browser, and every number you see comes from that run.
 
-**Current state:** a plain test page. The heatmap view and the 3D fly-through are not built yet.
+**Current state:** the 2D attention view. The 3D fly-through is not built yet.
 The plan is in [PLAN.md](PLAN.md).
 
 ## What you can do today
 
 - See a saved run from the real model as soon as the page opens, with no large download.
 - Type your own text. The model then downloads (about 24 MB, compressed download) and runs on
-  your own device. Your text is not sent anywhere.
-- Read the top ten probabilities for the next character, and the attention weights from the
-  last character for any block and head.
+  your own device. Your text is not sent anywhere. The browser keeps the download, so a
+  later visit does not fetch it again.
+- See where each character looks, as a heatmap for any block and head, and read the exact
+  weight of any cell by hovering, tapping or using the arrow keys.
+- Read the top ten probabilities for the next character.
 
 The model knows 65 characters: English letters, space, new line and `! $ & ' , - . 3 : ; ?`.
 It reads at most 256 characters. It is small, so it writes odd text.
