@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stage preview (not published)</title>
+    <style>
+      body { max-width: none !important; padding: 0 !important; }
+      #stage { width: 100vw; height: calc(100vh - 5.4rem); }
+      #stage canvas { display: block; }
+      .cue-card { margin: 0; height: 5.4rem; }
+      #character { font: 700 1.55rem/1.2 var(--font-heading); letter-spacing: 0.02em; color: var(--tungsten); margin: 0; }
+      #notes { font-size: 0.85rem; margin: 0.2rem 0 0; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div class="cue-card"><p id="character"></p><p id="notes"></p></div>
+    <script type="module" src="/src/scene/preview.ts"></script>
+  </body>
+</html>
