@@ -74,7 +74,7 @@ html.phone #menu .choice label span { min-width: 2.75rem; height: 2.75rem; margi
 /* Eight scenes in two rows of four, and the heads in one row of six. */
 html.phone #menu #scenes, html.phone #menu #head { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; }
 html.phone #menu #head { grid-template-columns: repeat(6, 1fr); }
-html.phone #menu #scenes legend, html.phone #menu #head legend { float: none; margin-bottom: 0.3rem; }
+html.phone #menu #scenes legend, html.phone #menu #head legend { float: none; grid-column: 1 / -1; margin-bottom: 0.3rem; }
 html.phone #menu #skip, html.phone #menu #back, html.phone #menu #forward { min-height: 2.75rem; margin: 0 0.4rem 0.7rem 0; }
 html.phone #menu .about { min-height: 0; }
 html.phone #menu #note { min-height: 0; visibility: visible; }
