@@ -1,6 +1,8 @@
+// With WIDE_FONT=1 the body font cannot be fetched and a wide one stands in, to show that the
+// layout holds when it fails to load. Linux computers commonly fall back to one this wide.
 // Serves dist/ the way GitHub Pages serves a project site: only under
 // /inside-a-gpt/, static files only, and without the isolation headers.
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,8 +34,13 @@ createServer((request, response) => {
   const file = normalize(join(base, rest));
   try {
     if (!file.startsWith(base + sep) || !statSync(file).isFile()) throw new Error("missing");
+    if (process.env.WIDE_FONT && /sofia-sans-latin-[^\\/]*\.woff2$/.test(file)) throw new Error("blocked");
   } catch {
     return response.writeHead(404).end("Not found");
+  }
+  if (process.env.WIDE_FONT && extname(file) === ".css") {
+    const css = readFileSync(file, "utf8").replace(/system-ui,\s*sans-serif/g, "Verdana,sans-serif");
+    return response.writeHead(200, { "Content-Type": "text/css" }).end(css);
   }
   response.writeHead(200, {
     "Content-Type": TYPES[extname(file)] ?? "application/octet-stream",

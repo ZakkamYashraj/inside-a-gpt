@@ -22,7 +22,9 @@ async function open(page: Page) {
   const requests: string[] = [];
   const problems: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
-  page.on("response", (r) => r.status() >= 400 && problems.push(`${r.status()} ${r.url()}`));
+  // With WIDE_FONT set, the test server withholds the body font on purpose.
+  const withheld = (url: string) => !!process.env.WIDE_FONT && url.includes("/sofia-sans-latin-");
+  page.on("response", (r) => r.status() >= 400 && !withheld(r.url()) && problems.push(`${r.status()} ${r.url()}`));
   // Safari's engine reports a resize notice put off to the next frame as an error. Nothing is lost by it.
   page.on("pageerror", (e) => e.message.startsWith("ResizeObserver loop") || problems.push(e.message));
   // A published site has no golden data, so hand it over from this computer.

@@ -114,6 +114,9 @@ function element(tag: string, text = "", className = ""): HTMLElement {
 const is3D = () => $("main").dataset.view === "3d";
 const lead = () => now.lead;
 
+/** Wait for these fonts. One that cannot be fetched is done without: every one has a stand-in. */
+const fonts = (...wanted: string[]) => Promise.allSettled(wanted.map((font) => document.fonts.load(font)));
+
 // ---- A new text ----------------------------------------------------------------------------------
 
 /** Put a run on the page, and say where its show starts. */
@@ -412,7 +415,7 @@ async function loadStage(): Promise<void> {
     draw();
   };
   try {
-    await Promise.all([700, 600].map((weight) => document.fonts.load(`${weight} 20px ${theme.value}`)).concat([500, 700, 800].map((weight) => document.fonts.load(`${weight} 20px ${theme.heading}`))));
+    await fonts(...[700, 600].map((weight) => `${weight} 20px ${theme.value}`), ...[500, 700, 800].map((weight) => `${weight} 20px ${theme.heading}`));
     const { Stage } = await import("./scene/stage");
     stage = new Stage($("stage"), theme, {
       onPoint: (to) => {
@@ -1060,7 +1063,7 @@ async function start(): Promise<void> {
     fetchOk(`${BASE}tokenizer.json`).then((r) => r.json()),
     fetchOk(`${BASE}model/model.json`).then((r) => r.json()),
     loadSavedTrace(BASE),
-    document.fonts.load('12px "Cue Mono"'), // the canvas cannot redraw itself when a font arrives
+    fonts('12px "Cue Mono"', '15px "Cue Text"'), // the canvas cannot redraw itself when a font arrives
   ]);
   saved = run;
   tokenizer = new CharTokenizer(vocabulary.chars);

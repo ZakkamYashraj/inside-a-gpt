@@ -146,7 +146,8 @@ export function buildBars({ best, rest, others, axis }: ReturnType<typeof finale
         c.fillText(word, width * 100, line * (i + 0.55), width * 190);
       });
     });
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map, transparent: true }));
+    // No depth is written: on a fine axis the boxes of neighbouring values overlap, and their digits would flicker.
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
     plane.position.set(...at);
     parent.add(plane);
   };

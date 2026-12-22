@@ -76,3 +76,25 @@ test("on a slow connection the page says it is loading, and then shows the saved
   console.log("slow first visit, ms to words and to the show:", words, Date.now() - start);
   await expect(page.locator("#status")).toBeEmpty();
 });
+
+/** The body font's file, and not the heading font's, whose name starts the same way. */
+const BODY_FONT = /\/sofia-sans-latin-[^/]*\.woff2$/;
+
+test("the body text has its own small font, the same on every computer", async ({ page }) => {
+  test.skip(!!process.env.WIDE_FONT, "this run blocks that font");
+  const sizes: number[] = [];
+  page.on("response", async (r) => BODY_FONT.test(r.url()) && sizes.push((await r.body()).length));
+  await open(page, { stage: false });
+  expect(await page.evaluate(() => [getComputedStyle(document.body).fontFamily.split(",")[0].replaceAll('"', ""), document.fonts.check('15px "Cue Text"')])).toEqual(["Cue Text", true]);
+  await expect.poll(() => sizes.length).toBe(1);
+  expect(sizes[0]).toBeLessThan(60_000);
+});
+
+test("with no fonts at all the page still shows the run and takes the tour", async ({ page }) => {
+  await page.route("**/*.woff2", (route) => route.abort());
+  await open(page);
+  await expect(page.locator("#source")).toContainText("Saved run");
+  await expect(page.locator("#trouble")).toBeHidden();
+  await page.click("#tour-start");
+  await expect(page.locator("#tour-count")).toHaveText("Stop 1 of 8");
+});

@@ -103,7 +103,8 @@ npm run preview       # then open http://127.0.0.1:4173/inside-a-gpt/
 
 `BROWSER=firefox` or `BROWSER=webkit` runs the browser tests there, after
 `npx playwright install firefox webkit`. `node tools/media.mjs` remakes the picture and the film
-above from the built site.
+above from the built site. `WIDE_FONT=1` runs the tests with the body font blocked and a wide
+one in its place.
 
 Rebuilding the model files also needs Python and the trained checkpoint, which is not in this
 repository. It is read from `../Mini-GPT` (or `MINI_GPT_DIR`).

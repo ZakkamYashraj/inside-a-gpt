@@ -306,6 +306,25 @@ A real-time flight took 24.8 s with a median frame of 6.9 ms on the development 
 99% of frames took under 8 ms; the slowest took about 60 ms. From the highest seats a lamp can
 hang in front of up to 2% of the beams. Phones were checked in emulation only.
 
+**Milestone 5 (built on the `milestone-5` branch, waiting for review, not published).**
+
+- **Tour:** eight stops over the show's own timeline, always on the saved run. It never starts by
+  itself; its button states the reading time and is pointed out once after the automatic show.
+  Phones use the 2D view, with the card at the bottom. A test checks each fact it states.
+- **Number keys** pick only while the show has the focus, and their labels on stage dim otherwise.
+- **Failures** (show or model not loading, a stalled download, no JavaScript) say what happened and
+  offer another try.
+- **Body font:** self-hosted Sofia Sans (OFL, one 40 kB Latin file), so lines break alike on every
+  computer. The space kept by the page is the backup for when it fails to load. A font that cannot
+  be fetched no longer stops the show.
+- **Safari bug fixed:** spaces typed or pasted into the empty text box became non-breaking spaces.
+- **Launch:** link preview (`web/public/preview.jpg`) and demo GIF, both made from the built site by
+  `web/tools/media.mjs`.
+- **Checks:** Chromium, Firefox and Playwright's WebKit; an automated accessibility scan; 320 px and
+  200% zoom; a 1.6 Mbit/s first visit showed words in 1.2 s and the saved run in 7.6 s on this
+  computer. Real phones and real Safari are untested.
+- **Attention code:** not yet swapped in. The launch does not wait for it.
+
 ## 9. Biggest risks
 
 | Risk | Why it matters | Response |

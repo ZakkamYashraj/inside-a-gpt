@@ -12,6 +12,15 @@
   font-display: swap;
 }
 
+/* The body text has a font of its own, so that lines break in the same places on every computer.
+   One 40 kB file: Latin letters and punctuation, at every weight. */
+@font-face {
+  font-family: "Cue Text";
+  src: url("@fontsource-variable/sofia-sans/files/sofia-sans-latin-wght-normal.woff2") format("woff2-variations");
+  font-weight: 1 1000;
+  font-display: swap;
+}
+
 :root {
   --stage: #12110f;
   --curtain: #5a1a1e;
@@ -20,5 +29,5 @@
   --cue: #4fa37a;
   --font-heading: "Playbill", "Arial Narrow", sans-serif;
   --font-value: "Cue Mono", ui-monospace, Consolas, monospace;
-  --font-text: system-ui, sans-serif;
+  --font-text: "Cue Text", system-ui, sans-serif;
 }
