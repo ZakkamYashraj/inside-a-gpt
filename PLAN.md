@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-Milestones 1A and 1B are built. The model source is `../Mini-GPT`, read-only.
+**Milestone 1 is complete** (2026-12-22). Milestone 2 has not started. The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 
@@ -225,6 +225,12 @@ Each ends with a demo and your approval before the next begins.
 | 3 | 3D scene for one block, Black Box Theatre | Beams match Trace values in a test; head colours match in lightness; single-colour option; orbit, pause and hover work; 60 fps target, 30 fps floor on integrated graphics |
 | 4 | Six-block flight, top-10 next-character bars, pick and repeat | Full loop works; repeated picks do not leak memory; 3D and 2D agree |
 | 5 | Guided tour, polish, README and GIF, final deployment | Live site passes the same browser test; reduced-motion and phone checks pass |
+
+**Milestone 1 results.** The site is live at https://zakkamyashraj.github.io/inside-a-gpt/ and
+passes the browser test there, within the tolerances in section 4. A visitor downloads about
+1 MB for the saved run and about 24 MB more (compressed) for the model and runtime. One run of
+64 characters took 41 ms on the development machine. float32 was checked locally only. The
+attention exercise is still in progress.
 
 ## 9. Biggest risks
 
