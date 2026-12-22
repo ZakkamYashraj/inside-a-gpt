@@ -59,27 +59,32 @@ export const beam = {
   width: 0.4,
   vertex: `
     attribute vec3 start, end;
-    attribute float rise, level;
+    attribute float rise, bow, level;
     uniform float width;
-    varying float shown, off;
+    varying float shown, off, way;
     void main() {
       float t = position.x;
       float s = 2.0 * t - 1.0;
       float bend = pow(abs(s), ${ARC_POWER} - 1.0);
       vec3 point = mix(start, end, t);
-      point.y += rise * (1.0 - bend * abs(s));
+      vec2 far = vec2(bow, rise);
+      point.xy += far * (1.0 - bend * abs(s));
       vec3 tangent = end - start;
-      tangent.y -= 2.0 * ${ARC_POWER} * rise * bend * sign(s);
+      tangent.xy -= 2.0 * ${ARC_POWER} * far * bend * sign(s);
       vec3 across = normalize(cross(tangent, cameraPosition - point));
       shown = level;
+      way = t;
       off = position.y;
       gl_Position = projectionMatrix * viewMatrix * vec4(point + across * off * width * 0.5, 1.0);
     }`,
   // Exactly the weight's colour along the middle, fading to nothing at the edges, never above it.
+  // A beam arrives by growing longer (`reach`), never by growing brighter.
   fragment: `
     uniform vec3 low, high;
-    varying float shown, off;
+    uniform float reach;
+    varying float shown, off, way;
     void main() {
+      if (way > reach) discard;
       float fade = 1.0 - smoothstep(0.2, 1.0, abs(off));
       gl_FragColor = vec4(mix(low, high, shown) * fade, 1.0);
     }`,
@@ -94,8 +99,10 @@ export const beam = {
   /** One hairline beside a faint beam, to show where it goes. Always the same strength, whatever the weight. */
   hairline: `
     uniform vec3 high;
-    varying float shown, off;
+    uniform float reach;
+    varying float shown, off, way;
     void main() {
+      if (way > reach) discard;
       gl_FragColor = vec4(high, smoothstep(0.8, 0.88, off) * (1.0 - smoothstep(0.92, 1.0, off)) * 0.55);
     }`,
 };
@@ -112,9 +119,9 @@ export const strip = {
       gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
     }`,
   fragment: `
-    uniform sampler2D values; // one line per character, value / full height
-    uniform float bars, lines;
-    uniform vec3 back, middle, ink;
+    uniform sampler2D values; // one line per character: value and the value before, both / full height
+    uniform float bars, lines, compare;
+    uniform vec3 back, middle, old, ink;
     varying vec2 at;
     varying float row;
     void main() {
@@ -122,13 +129,17 @@ export const strip = {
       vec3 colour = back;
       if (room.x > 0.0 && room.x < 1.0) {
         float bar = floor(room.x * bars);
-        float value = texture2D(values, vec2((bar + 0.5) / bars, (row + 0.5) / lines)).r;
+        vec2 pair = texture2D(values, vec2((bar + 0.5) / bars, (row + 0.5) / lines)).rg;
         float along = fract(room.x * bars);
-        float high = room.y * sign(value);
+        // The value before stands behind, wide and dim. The value now stands in front, narrower while both show.
+        if (compare > 0.5 && along > 0.04 && along < 0.96 && room.y * sign(pair.g) > 0.0 && abs(room.y) < min(abs(pair.g), 1.0)) colour = old;
+        float value = pair.r;
+        float inset = compare > 0.5 ? 0.3 : 0.14;
+        float high = value < 0.0 ? -room.y : room.y; // not sign(): a value of exactly 0 has none, and draws no bar
         // Edges are blended over one screen pixel, so narrow bars stay even.
         float side = fwidth(room.x) * bars;
         float step = fwidth(room.y);
-        float inside = smoothstep(0.14 - side / 2.0, 0.14 + side / 2.0, along) * (1.0 - smoothstep(0.86 - side / 2.0, 0.86 + side / 2.0, along));
+        float inside = smoothstep(inset - side / 2.0, inset + side / 2.0, along) * (1.0 - smoothstep(1.0 - inset - side / 2.0, 1.0 - inset + side / 2.0, along));
         inside *= step > 0.0 ? clamp(high / step + 0.5, 0.0, 1.0) * clamp((min(abs(value), 1.0) - high) / step + 0.5, 0.0, 1.0) : 0.0;
         // A bar that goes past the scale has a gap near its end.
         if (abs(value) > 1.0 && high > 0.7 && high < 0.86) inside = 0.0;

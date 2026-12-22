@@ -29,23 +29,35 @@ export function mostOf(weights: ArrayLike<number>): number[] {
   return order.slice(0, from < 0 ? order.length : from + 1);
 }
 
-/** At most 8 words, for someone who knows nothing about AI. It says what the weights show, never why. */
+/** Fewer characters than this is a choice between a few, not a wide spread. */
+const WIDE = 8;
+
+/**
+ * At most 8 words, for someone who knows nothing about AI. It says what the weights show, never
+ * why, and must hold for any text: "looks at" needs more than half of the attention.
+ */
 export function actCaption(weights: ArrayLike<number>): string {
   const lead = weights.length - 1;
-  const best = mostOf(weights)[0];
   if (lead === 0) return "The only character can only look at itself";
-  if (weights[best] < FAINT) return "This head spreads its attention widely";
-  const looks = `The last character looks ${weights[best] > MOSTLY ? "mostly" : "most"} at`;
-  if (best === lead) return `${looks} itself`;
-  if (best === lead - 1) return `${looks} its neighbour`;
-  if (best === 0) return `${looks} the first`;
-  return `${looks.slice(0, -3)} ${lead - best} places back`;
+  const most = mostOf(weights);
+  const best = most[0];
+  if (weights[best] < FAINT) return most.length < WIDE ? `This head splits its attention between ${most.length} characters` : "This head spreads its attention widely";
+  const back = lead - best;
+  if (weights[best] > MOSTLY) {
+    if (back === 1) return "The last character looks at the one before";
+    return `The last character looks mostly ${back === 0 ? "at itself" : best === 0 ? "at the first" : `${back} places back`}`;
+  }
+  if (back === 0) return "The strongest beam comes back to itself";
+  return `The strongest beam reaches ${back === 1 ? "the one before" : best === 0 ? "the first character" : `${back} places back`}`;
 }
 
 export const CAPTIONS = {
+  entrance: "Each tile is one character of the text",
   strips: "Each character becomes a list of numbers",
   update: "Each character updates on its own",
-  finale: "The ten most likely next characters",
+  finale: "Pick what comes next",
+  /** The model cannot read a longer text, so nothing can be picked. */
+  full: "This text is full, so picking stops",
   pick: "Your pick joins the text",
 };
 
@@ -56,17 +68,27 @@ export function headNote(head: number, weights: ArrayLike<number>): string {
   return `Head ${head + 1} shown: strongest single beam from the last character (${formatWeight(strongest)}). ${spread === 1 ? "This beam carries" : `These ${spread} beams carry`} at least 90% of its attention. All six heads ran.`;
 }
 
-/** One character's vector as averages of neighbouring numbers. `step` 0 is on entry, then after each block. */
-export function strip(trace: Trace, step: number, character: number, bars: number): number[] {
+/** A character's 384 numbers. `step` 0 is on entry, then after each block. */
+export function vectorOf(trace: Trace, step: number, character: number): Float32Array {
   const { data, shape } = trace.outputs.residuals;
   const [, T, C] = shape;
-  const start = (step * T + character) * C;
-  const size = C / bars;
-  return Array.from({ length: bars }, (_, bar) => {
-    let sum = 0;
-    for (let i = 0; i < size; i++) sum += data[start + bar * size + i];
-    return sum / size;
-  });
+  return data.subarray((step * T + character) * C, (step * T + character + 1) * C);
+}
+
+/** Partway through a block: all six heads' results are added, and the character has not updated on its own yet. */
+export function halfwayOf(trace: Trace, block: number, character: number): Float32Array {
+  const { data, shape } = trace.outputs.attn_out;
+  const start = (block * shape[1] + character) * shape[2];
+  return vectorOf(trace, block, character).map((v, i) => v + data[start + i]);
+}
+
+/** The vector's real length, from all of its numbers. */
+export const lengthOf = (vector: Float32Array) => Math.sqrt(vector.reduce((sum, v) => sum + v * v, 0));
+
+/** A vector as averages of neighbouring numbers. */
+export function averages(vector: Float32Array, bars: number): number[] {
+  const size = vector.length / bars;
+  return Array.from({ length: bars }, (_, bar) => vector.subarray(bar * size, (bar + 1) * size).reduce((a, b) => a + b, 0) / size);
 }
 
 /** The value drawn at full height. The largest 2% go past it and are marked as cut. */
@@ -80,13 +102,15 @@ export interface Bar {
   p: number;
 }
 
+/** Just above the tallest bar, on a whole 5%. */
+export const axisTop = (tallest: number) => Math.min(100, (Math.floor(tallest * 20 + 1e-9) + 1) * 5) / 100;
+
 /** The ten likeliest next characters, what is left over, and where the axis ends. */
 export function finaleBars(trace: Trace): { best: Bar[]; rest: number; others: number; axis: number } {
   const probabilities = nextCharacterProbabilities(trace);
   const best = top(probabilities, 10);
   const rest = Math.max(0, 1 - best.reduce((sum, b) => sum + b.p, 0));
-  const highest = Math.max(rest, best[0].p);
-  return { best, rest, others: probabilities.length - best.length, axis: [0.25, 0.5, 1].find((a) => a >= highest) ?? 1 };
+  return { best, rest, others: probabilities.length - best.length, axis: axisTop(Math.max(rest, best[0].p)) };
 }
 
 export const shortPercent = (p: number) => (p >= 0.001 && p < 0.9995 ? `${(p * 100).toFixed(1)}%` : percent(p));

@@ -10,7 +10,7 @@ import { buildBars, type Bars } from "./bars";
 import { buildSet, rig, type Act, type Dimensions } from "./set";
 import { beam, face, GLYPH_ROOM, KIND, pool } from "./shaders";
 import type { finaleBars } from "./show";
-import { buildStrips } from "./strips";
+import { buildStrips, setStrips, type StripValues } from "./strips";
 
 const BEAM_POINTS = 64;
 const MOVE_MS = 280;
@@ -34,12 +34,20 @@ export interface Shown {
   oneColour: boolean;
 }
 
+/** The whole stage; everyone and the lamps; everyone; or the last few characters. */
+export type Frame = "whole" | "cast" | "rows" | "lead";
+const CLOSE_UP = 7;
+
 /** What the show adds. Without it the stage is the plain explore view. */
 export interface Scenery {
   act: Act;
-  camera: { turn: number; lift: number; zoom?: number; panX?: number; panY?: number };
-  /** Each character's averaged vector, and the value drawn at full height. */
-  strips: { each: number[][]; top: number };
+  /** Where the seat is, and what fills the picture. `move` is how far the view has gone from `was` to `frame`. */
+  camera: { turn: number; lift: number; frame: Frame; was?: Frame; move?: number };
+  strips: StripValues;
+  /** How far the curtain is open, how far each character has come on, and how far the beams have grown. */
+  curtain?: number;
+  enter?: number[];
+  reach?: number;
   /** Each head's strongest weight from the lead, written on its lamp. */
   readings?: string[];
   /** The characters whose beams are drawn. */
@@ -184,7 +192,8 @@ export class Stage {
     this.tiles = this.buildTiles(this.chars, 1);
     this.scene.add(this.set.group, this.tiles.group);
     if (scenery) {
-      Object.assign(this.pose, HOME, scenery.camera);
+      Object.assign(this.pose, HOME, { turn: scenery.camera.turn, lift: scenery.camera.lift });
+      this.curtain.open = scenery.curtain ?? 1;
       this.stands = this.buildStands(scenery.strips);
       this.scene.add(this.stands.group);
       if (scenery.bars) {
@@ -194,6 +203,15 @@ export class Stage {
       }
     }
     this.lampsFor = "";
+  }
+
+  /** Change what moves, without building anything again. */
+  update(changes: Omit<Partial<Scenery>, "act" | "bars">): void {
+    const scenery = Object.assign(this.scenery!, changes);
+    Object.assign(this.pose, { turn: scenery.camera.turn, lift: scenery.camera.lift });
+    this.curtain.open = scenery.curtain ?? 1;
+    setStrips(this.stands!.strips, scenery.strips);
+    if (this.shown) this.show(this.shown);
   }
 
   show(next: Shown): void {
@@ -228,15 +246,19 @@ export class Stage {
     this.pool.visible = !quiet || walk !== undefined;
     if (quiet) this.pool.material.uniforms.high.value.copy(screen(parseHex(this.theme.tungsten)));
 
-    const level = (weight: number) => (quiet ? 0 : Math.min(1, weight / top));
+    const level = (weight: number) => Math.min(1, weight / top);
+    // A character lights up when its beam arrives.
+    const reach = this.scenery?.reach ?? 1;
+    const onTile = (weight: number) => (quiet || reach < 1 ? 0 : level(weight));
+    for (const mesh of [this.beams, this.hairlines]) mesh.material.uniforms.reach.value = reach;
     const info = this.tiles!.face.geometry.attributes.info as THREE.InstancedBufferAttribute;
     this.chars.forEach((char, i) => {
       const kind = i === from ? KIND.selected : i > from || (bars && walk === undefined) ? KIND.later : KIND.plain;
       const pointed = next.outlined && i === next.to && i !== from;
-      info.setXYZW(i, this.tiles!.unique.indexOf(char), i < from ? level(weights[i]) : 0, kind, pointed ? 1 : 0);
+      info.setXYZW(i, this.tiles!.unique.indexOf(char), i < from ? onTile(weights[i]) : 0, kind, pointed ? 1 : 0);
     });
     // The selected character's weight on itself belongs to its empty place.
-    info.setXYZW(this.chars.length, 0, level(weights[from]), KIND.empty, next.outlined && next.to === from ? 1 : 0);
+    info.setXYZW(this.chars.length, 0, onTile(weights[from]), KIND.empty, next.outlined && next.to === from ? 1 : 0);
     info.needsUpdate = true;
 
     const levels = this.beams.geometry.attributes.level as THREE.InstancedBufferAttribute;
@@ -309,9 +331,8 @@ export class Stage {
     camera.aspect = this.holder.clientWidth / Math.max(1, this.holder.clientHeight);
     // Far enough back for the acting area and a strip of curtain, whichever way is tighter.
     const tan = Math.tan((camera.fov * Math.PI) / 360);
-    // The show keeps the front of the stage clear for the lead's strip and the note.
-    const low = this.scenery ? -2.3 : -0.9;
-    const span = top + 0.7 - low;
+    const [low, high] = this.scenery ? [-0.75, top + 0.5] : [-0.9, top + 0.7];
+    const span = high - low;
     const away = (Math.max((half + 1) / (tan * camera.aspect), span / 2 / tan) + front - 0.7) * (1 + 0.12 * Math.abs(pose.turn));
     const middle = low + span / 2;
     camera.position.set(
@@ -322,16 +343,50 @@ export class Stage {
     camera.lookAt(0, middle, 0);
     camera.updateMatrixWorld();
     camera.updateProjectionMatrix();
-    const crop = new THREE.Matrix4().makeScale(pose.zoom, pose.zoom, 1).setPosition(pose.panX, pose.panY, 0);
+    const { zoom, x, y } = this.framing();
+    const crop = new THREE.Matrix4().makeScale(zoom * pose.zoom, zoom * pose.zoom, 1).setPosition(x * pose.zoom + pose.panX, y * pose.zoom + pose.panY, 0);
     camera.projectionMatrix.premultiply(crop);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     this.hang();
+  }
+
+  /** Zoom and shift that make the wanted part of the stage fill the picture, whatever its shape. */
+  private framing(): { zoom: number; x: number; y: number } {
+    const whole = { zoom: 1, x: 0, y: 0 };
+    if (!this.scenery) return whole;
+    const { frame, was = frame, move = 1 } = this.scenery.camera;
+    const fit = (what: Frame) => {
+      if (what === "whole") return whole;
+      const { plinth } = this.layout;
+      const first = what === "lead" ? this.chars.length - this.closeUp : 0;
+      const corners: Point[] = [];
+      this.standing.forEach(([x, y, z], i) => {
+        if (i < first) return;
+        for (const a of what === "lead" ? [-0.52, 0.62] : [-0.5, 0.5]) for (const b of [-plinth - (what === "lead" ? 0.55 : 0.1), TILE.height]) corners.push([x + a * TILE.width, y + b, z + PLINTH_DEPTH / 2]);
+      });
+      if (what === "cast") {
+        const { rig: at, half } = this.size;
+        for (const x of [-1, 1]) for (const y of [-1.3, 1]) corners.push([x * half * 0.9, at.y + y, at.z]);
+      }
+      const seen = corners.map((p) => this.project(p));
+      const [left, right] = [Math.min(...seen.map((p) => p.x)), Math.max(...seen.map((p) => p.x))];
+      const [bottom, top] = [Math.min(...seen.map((p) => p.y)), Math.max(...seen.map((p) => p.y))];
+      const zoom = Math.min(4, Math.max(1, Math.min((what === "lead" ? 2 : 1.92) / (right - left), 1.88 / (top - bottom))));
+      // The close-up starts at the top of the front row, so no half of another row shows above it.
+      if (what === "lead") return { zoom, x: (-(left + right) / 2) * zoom, y: 0.95 - top * zoom };
+      return { zoom, x: (-(left + right) / 2) * zoom, y: (-(bottom + top) / 2) * zoom };
+    };
+    const [a, b] = [fit(was), fit(frame)];
+    const mix = (from: number, to: number) => from + (to - from) * move;
+    return { zoom: mix(a.zoom, b.zoom), x: mix(a.x, b.x), y: mix(a.y, b.y) };
   }
 
   /** Seen from the side, the nearer curtain is drawn back with the wall beyond it, so neither hides a character. */
   private hang(): void {
     const { half } = this.size;
     const { open } = this.curtain;
+    // From a high seat the top curtain would hang in front of the lamps, so it is drawn up.
+    if (this.scenery) this.set!.top.position.y = 2.4 * Math.max(0, this.pose.lift - HOME.lift);
     this.set!.sides.forEach((curtain, i) => {
       const side = i ? 1 : -1;
       const aside = side * 9 * Math.max(0, Math.sin(this.pose.turn * side) - 0.15);
@@ -353,7 +408,7 @@ export class Stage {
   }
 
   get opening(): boolean {
-    return this.curtain.open < 1;
+    return !this.scenery && this.curtain.open < 1;
   }
 
   skipCurtain(): void {
@@ -418,6 +473,23 @@ export class Stage {
     if (this.shown) this.render();
   }
 
+  /** Where character `i` is now. Before the show starts everyone waits off to the right, in order. */
+  private spot(i: number): Point {
+    const [x, y, z] = this.standing[i];
+    const left = 1 - (this.scenery?.enter?.[i] ?? 1);
+    return [x + left * (this.size.half * 2 + 2), y, z];
+  }
+
+  /** Still in the wings: past the side curtain, where the audience could see round its outer edge. */
+  private offstage(x: number): boolean {
+    return !!this.scenery?.enter && x > this.size.half + 3.5;
+  }
+
+  /** The lead has arrived, so its own place can be marked. */
+  private get placed(): boolean {
+    return (this.scenery?.enter?.at(-1) ?? 1) === 1;
+  }
+
   /** Put tiles, beams and pool where everyone is standing now. */
   private place(): void {
     const { standing } = this;
@@ -426,14 +498,20 @@ export class Stage {
     const { plinth } = this.layout;
     const matrix = new THREE.Matrix4();
     this.placeStands(matrix);
-    standing.forEach(([x, y, z], i) => {
+    standing.forEach((_, i) => {
       const isTile = i < this.chars.length;
+      const [x, y, z] = isTile ? this.spot(i) : standing[i];
       // Someone walking rocks from foot to foot.
       const { walk } = this.scenery ?? {};
       const lean = walk !== undefined && i === from ? 0.13 * Math.cos(walk * 5 * Math.PI) : 0;
       const put = (mesh: THREE.InstancedMesh, forward: number) => mesh.setMatrixAt(i, matrix.makeRotationZ(lean).setPosition(x, y + TILE.height / 2, z + forward));
       if (isTile) put(body, 0);
       put(faces, isTile ? TILE.depth / 2 + 0.004 : 0);
+      if (isTile ? this.offstage(x) : !this.placed) {
+        matrix.makeScale(0, 0, 0);
+        faces.setMatrixAt(i, matrix);
+        if (isTile) body.setMatrixAt(i, matrix);
+      }
     });
     body.instanceMatrix.needsUpdate = faces.instanceMatrix.needsUpdate = true;
     const [x, y, z] = standing[from];
@@ -452,9 +530,11 @@ export class Stage {
     const { blocks, strips } = this.stands;
     const { walk } = this.scenery!;
     const lead = this.shown!.from;
-    this.standing.forEach(([x, y, z], i) => {
+    this.standing.forEach((_, i) => {
+      const own = i < this.chars.length;
+      const [x, y, z] = own ? this.spot(i) : this.standing[i];
       // Someone still walking has no plinth yet, and no strip.
-      if (walk !== undefined && i === lead) matrix.makeScale(0, 0, 0);
+      if ((walk !== undefined && i === lead) || (own ? this.offstage(x) : !this.placed)) matrix.makeScale(0, 0, 0);
       else matrix.makeTranslation(x, y - plinth / 2, z);
       blocks.setMatrixAt(i, matrix);
       if (i >= this.chars.length) return;
@@ -464,13 +544,14 @@ export class Stage {
   }
 
   private setArcs(mesh: THREE.Mesh, list: Arc[]): void {
-    const { start, end, rise } = mesh.geometry.attributes as Record<string, THREE.InstancedBufferAttribute>;
+    const { start, end, rise, bow } = mesh.geometry.attributes as Record<string, THREE.InstancedBufferAttribute>;
     list.forEach((arc, i) => {
       start.setXYZ(i, ...arc.start);
       end.setXYZ(i, ...arc.end);
       rise.setX(i, arc.rise);
+      bow.setX(i, arc.bow);
     });
-    for (const attribute of [start, end, rise]) attribute.needsUpdate = true;
+    for (const attribute of [start, end, rise, bow]) attribute.needsUpdate = true;
   }
 
   // ---- Building -----------------------------------------------------------------------------
@@ -486,7 +567,7 @@ export class Stage {
 
   private lampsFor = "";
   private lightLamp(head: number, oneColour: boolean): void {
-    const wanted = `${head} ${oneColour}`;
+    const wanted = `${head} ${oneColour} ${this.scenery?.readings}`;
     if (wanted === this.lampsFor) return;
     this.lampsFor = wanted;
     if (this.lamps) dispose(this.lamps);
@@ -497,15 +578,15 @@ export class Stage {
   }
 
   /** Everyone's plinth and strip. */
-  private buildStands({ each, top }: Scenery["strips"]) {
+  private buildStands(values: StripValues) {
     const { plinth } = this.layout;
     const blocks = new THREE.InstancedMesh(
       new THREE.BoxGeometry(TILE.width, plinth, PLINTH_DEPTH),
       new THREE.MeshLambertMaterial({ color: "#3d3225" }),
-      each.length + 1,
+      values.each.length + 1,
     );
     blocks.frustumCulled = false;
-    const strips = buildStrips(new THREE.PlaneGeometry(TILE.width - 0.06, plinth - 0.06), each, top, this.theme);
+    const strips = buildStrips(new THREE.PlaneGeometry(TILE.width - 0.06, plinth - 0.06), values, this.theme);
     return { group: new THREE.Group().add(blocks, strips), blocks, strips };
   }
 
@@ -606,7 +687,7 @@ export class Stage {
     }
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(along, 3));
     geometry.setIndex(index);
-    for (const [name, size] of [["start", 3], ["end", 3], ["rise", 1], ["level", 1]] as const) {
+    for (const [name, size] of [["start", 3], ["end", 3], ["rise", 1], ["bow", 1], ["level", 1]] as const) {
       geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(most * size), size));
     }
     geometry.instanceCount = 1;
@@ -614,6 +695,7 @@ export class Stage {
     const material = new THREE.ShaderMaterial({
       uniforms: {
         width: { value: width },
+        reach: { value: 1 },
         low: { value: screen(parseHex(this.theme.stage)) },
         high: { value: screen(parseHex(this.theme.chalk)) },
       },
@@ -650,6 +732,27 @@ export class Stage {
   tileCentre(i: number): { x: number; y: number } {
     const [x, y, z] = this.standing[i];
     return this.toPixels(this.project([x, y + TILE.height / 2, z + TILE.depth / 2]));
+  }
+
+  /** The box around each of the ten choices on the canvas, in CSS pixels. */
+  choiceBoxes(): { x: number; y: number; width: number; height: number }[] {
+    this.aim();
+    return (this.bars?.boxes ?? []).map((corners) => {
+      const [low, high] = corners.map((p) => this.toPixels(this.project(p)));
+      return { x: low.x, y: high.y, width: high.x - low.x, height: low.y - high.y };
+    });
+  }
+
+  /** How many of the last characters the close-up shows. */
+  get closeUp(): number {
+    return Math.min(CLOSE_UP, this.layout.rows.at(-1)!);
+  }
+
+  /** The floor just in front of a character, in CSS pixels, and how wide a character is there. */
+  feetOf(i: number): { x: number; y: number; width: number } {
+    const [x, y, z] = this.standing[i];
+    const at = (dx: number) => this.toPixels(this.project([x + dx, y - this.layout.plinth, z + PLINTH_DEPTH / 2]));
+    return { ...at(0), width: at(0.5).x - at(-0.5).x };
   }
 
   lampCentre(head: number): { x: number; y: number } {

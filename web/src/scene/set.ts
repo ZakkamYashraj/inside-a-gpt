@@ -7,7 +7,7 @@ import { BACKDROP } from "./colours";
 import { ROW, type Layout } from "./layout";
 
 /** Which set is on stage. "house" is the one the explore view uses. Sets are layout, not data. */
-export type Act = "house" | 1 | 2 | 5 | "finale";
+export type Act = "house" | 1 | 2 | 3 | 4 | 5 | 6 | "finale";
 
 /** Anything a beam can pass in front of is painted no lighter than this. */
 const DARK = `rgb(${BACKDROP})`;
@@ -147,12 +147,12 @@ function walls(d: Dimensions, bare = true): THREE.Object3D {
   if (bare) group.add(brickWall(d, height));
   else {
     // Plain black, the same shade beams pass over everywhere else.
-    const plain = new THREE.Mesh(new THREE.PlaneGeometry(d.half * 2 + 12, height), new THREE.MeshBasicMaterial({ color: DARK }));
+    const plain = new THREE.Mesh(new THREE.PlaneGeometry(d.half * 2 + 80, height * 2), new THREE.MeshBasicMaterial({ color: DARK }));
     plain.position.set(0, height / 2 - 1, d.back);
     group.add(plain);
   }
   // Black cloth at the sides, set at an angle as stage "legs" are.
-  const cloth = new THREE.MeshBasicMaterial({ color: "#090807", side: THREE.DoubleSide });
+  const cloth = new THREE.MeshBasicMaterial({ color: bare ? "#090807" : DARK, side: THREE.DoubleSide });
   for (const side of [-1, 1]) {
     for (let z = d.back + 1; z < d.front - 1.2; z += 2.2) {
       const leg = new THREE.Mesh(new THREE.PlaneGeometry(4, height), cloth);
@@ -286,7 +286,7 @@ export function rig(d: Dimensions, theme: Theme, colours: Rgb[], head: number, r
     for (let k = 0; k < paint.length; k += 3) paint.set([c.r, c.g, c.b], k);
     lens.setAttribute("color", new THREE.BufferAttribute(paint, 3));
     lenses.push(lens);
-    const plate = new THREE.PlaneGeometry(readings ? 2.08 : 0.52, readings ? 0.7 : 0.52).translate(x, y + 0.3, z + 0.12);
+    const plate = new THREE.PlaneGeometry(readings ? 2.67 : 0.52, readings ? 0.9 : 0.52).translate(x, y + (readings ? 0.5 : 0.3), z + 0.12);
     const uv = plate.attributes.uv;
     for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / colours.length);
     plates.push(plate);
@@ -397,6 +397,86 @@ function gauze(d: Dimensions): THREE.Object3D {
 }
 
 
+/** 1 at the edges of the stage, 0 wherever a beam can pass. */
+const beside = (d: Dimensions, x: number) => Math.min(1, Math.max(0, (Math.abs(x) / d.half - 0.84) / 0.14));
+
+/** Act 3: two storeys of timber frame, with decks, braces and a rail. */
+function scaffold(d: Dimensions): THREE.Object3D {
+  const parts: THREE.BufferGeometry[] = [];
+  const z = d.back + 1.3;
+  const reach = d.half + 2.2;
+  const bays = 8;
+  const levels = [0, (d.top - 2.6) / 2, d.top - 2.6];
+  const x = (i: number) => (i / bays - 0.5) * 2 * reach;
+  const pole = (from: Point3, to: Point3, thick: number) => {
+    const a = new THREE.Vector3(...from);
+    const along = new THREE.Vector3(...to).sub(a);
+    const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.clone().normalize());
+    parts.push(new THREE.BoxGeometry(thick, along.length(), thick, 1, 12, 1).applyQuaternion(turn).translate(...a.addScaledVector(along, 0.5).toArray()));
+  };
+  for (let i = 0; i <= bays; i++) for (const deep of [-0.9, 0.9]) pole([x(i), 0, z + deep], [x(i), levels[2] + 1, z + deep], 0.2);
+  for (let i = 0; i < bays; i++) {
+    for (let level = 0; level < 2; level++) {
+      const [low, high] = [levels[level], levels[level + 1]];
+      const up = (i + level) % 2 === 0;
+      pole([x(i), up ? low : high, z + 0.95], [x(i + 1), up ? high : low, z + 0.95], 0.11);
+      parts.push(new THREE.BoxGeometry(x(1) - x(0), 0.16, 2.1, 6, 1, 1).translate((x(i) + x(i + 1)) / 2, high, z));
+      parts.push(new THREE.BoxGeometry(x(1) - x(0), 0.09, 0.09, 6, 1, 1).translate((x(i) + x(i + 1)) / 2, high + 0.85, z + 0.95));
+    }
+  }
+  const light = (px: number, py: number) => 0.013 + beside(d, px) * (0.75 - 0.4 * (py / d.top));
+  return new THREE.Mesh(painted(mergeGeometries(parts), "#a77b48", light), bySelf());
+}
+type Point3 = [number, number, number];
+
+/** Act 4: arches one behind another, each smaller than the last. */
+function arches(d: Dimensions): THREE.Object3D {
+  const group = new THREE.Group();
+  const count = 5;
+  for (let i = 0; i < count; i++) {
+    const deep = i / (count - 1);
+    // One at the very front, the rest behind everyone, so no arch comes between a beam and the audience.
+    const z = i ? d.back + 2.4 - 2.1 * deep : d.front - 1.1;
+    const wide = d.half * (i ? 1.04 - 0.3 * deep : 1.1);
+    // The first arch frames the lamps. The others stand lower, behind them.
+    const crown = i ? d.top - 1.6 - 1.3 * deep : d.top + 0.75;
+    const spring = crown - (i ? 3.4 : 2.6);
+    const opening = (grow: number) => {
+      const points: THREE.Vector2[] = [new THREE.Vector2(-wide - grow, 0)];
+      for (let k = 0; k <= 60; k++) {
+        const turn = Math.PI * (1 - k / 60);
+        points.push(new THREE.Vector2(Math.cos(turn) * (wide + grow), spring + Math.sin(turn) * (crown - spring + grow)));
+      }
+      return [...points, new THREE.Vector2(wide + grow, 0)];
+    };
+    const wall = new THREE.Shape([new THREE.Vector2(-60, 0), new THREE.Vector2(-60, 40), new THREE.Vector2(60, 40), new THREE.Vector2(60, 0)]);
+    wall.holes.push(new THREE.Path(opening(0)));
+    const flat = new THREE.Mesh(new THREE.ShapeGeometry(wall), new THREE.MeshBasicMaterial({ color: i ? DARK : "#15110c" }));
+    flat.position.z = z;
+    group.add(flat);
+    for (const [grow, thick, bright] of [[0.06, 0.12, 0.62], [0.5, 0.06, 0.3]]) {
+      const line = new THREE.CatmullRomCurve3(opening(grow).map((p) => new THREE.Vector3(p.x, p.y, z + 0.05)), false, "catmullrom", 0.02);
+      const rim = new THREE.TubeGeometry(line, 260, thick, 6);
+      group.add(new THREE.Mesh(painted(rim, "#b08950", (x, y) => 0.012 + (bright - 0.09 * i) * (i ? beside(d, x) : 1) * (1 - 0.45 * (y / d.top))), bySelf()));
+    }
+  }
+  return group;
+}
+
+/** Act 6: everything has flown out. Only the ropes that lifted it are left, at the sides. */
+function ropes(d: Dimensions): THREE.Object3D {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const [x, z] = [side * (d.half + 0.35 + 0.42 * i), d.front - 2 - 1.1 * i];
+      const low = 2.2 + ((i * 7) % 5) * 0.55;
+      parts.push(new THREE.CylinderGeometry(0.03, 0.03, d.top + 4 - low, 6).translate(x, (d.top + 4 + low) / 2, z));
+      parts.push(new THREE.CapsuleGeometry(0.2, 0.42, 4, 10).translate(x, low - 0.3, z));
+    }
+  }
+  return new THREE.Mesh(mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g))), new THREE.MeshLambertMaterial({ color: "#6b5a40" }));
+}
+
 /** Act 5: a turning floor of ringed boards, with bulbs round its rim. */
 function revolve(d: Dimensions): THREE.Object3D {
   const group = new THREE.Group();
@@ -461,12 +541,17 @@ function colonnade(d: Dimensions): THREE.Object3D {
 export function buildSet(layout: Layout, theme: Theme, act: Act = "house") {
   const size = dimensions(layout, act);
   const group = new THREE.Group();
-  const { sides, flats, top } = act === 2 ? curtains(size, theme, LINEN, "#8d8474") : curtains(size, theme);
+  const { sides, flats, top } = act === 2 ? curtains(size, theme, LINEN, "#8d8474") : act === 3 ? curtains(size, theme, "#3b352b", "#5b554c") : curtains(size, theme);
   const round = act === 5;
+  // Blocks 4 and 6 have no curtains: arches, then nothing at all.
+  const cloth = act === 4 || act === 6 ? [] : [...sides, ...flats, top];
   group.add(round ? revolve(size) : new THREE.Group().add(floor(size), frontEdge(size)));
-  group.add(platforms(layout, size), walls(size, act === "house" || act === 1), ...sides, ...flats, top);
+  group.add(platforms(layout, size), walls(size, act === "house" || act === 1), ...cloth);
   if (act === 1) group.add(workingLight(size), ladder(size));
   if (act === 2) group.add(gauze(size));
+  if (act === 3) group.add(scaffold(size));
+  if (act === 4) group.add(arches(size));
   if (round) group.add(colonnade(size));
-  return { group, size, sides, flats };
+  if (act === 6) group.add(ropes(size));
+  return { group, size, sides, flats, top };
 }

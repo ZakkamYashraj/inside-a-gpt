@@ -105,6 +105,8 @@ export interface Arc {
   end: Point;
   /** How far the middle rises above the straight line between the ends. */
   rise: number;
+  /** How far the middle swings to the right. Only for someone almost straight behind. */
+  bow: number;
 }
 
 /**
@@ -129,13 +131,17 @@ export function arcs(standing: Point[], from: number, { rowOf, up }: Layout): Ar
     const start: Point = [source[0] + slot[i] * TILE.width * 0.8, source[1], source[2]];
     const end = top(place);
     const distance = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
-    const rise = clear + 0.15 * distance;
-    return { start, end, rise };
+    // Seen from the front, a beam going straight back would be a line sticking up. Swing it out into a loop.
+    const near = Math.abs(reach[i]) / 1.7;
+    const steps = i < from ? rowOf[from] - rowOf[i] : 0;
+    const bow = steps > 0 && near < 1 ? 1.5 * (1 - near) : 0;
+    const rise = (clear + 0.15 * distance) * (bow && steps === 1 ? 0.65 : 1);
+    return { start, end, rise, bow };
   });
 }
 
 /** A point on an arc's centre line. The beam shader repeats this. */
-export function arcPoint({ start, end, rise }: Arc, t: number): Point {
-  const up = rise * (1 - Math.abs(2 * t - 1) ** ARC_POWER);
-  return [0, 1, 2].map((k) => start[k] + (end[k] - start[k]) * t + (k === 1 ? up : 0)) as Point;
+export function arcPoint({ start, end, rise, bow }: Arc, t: number): Point {
+  const out = 1 - Math.abs(2 * t - 1) ** ARC_POWER;
+  return [bow, rise, 0].map((far, k) => start[k] + (end[k] - start[k]) * t + far * out) as Point;
 }

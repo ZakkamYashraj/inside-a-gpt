@@ -6,8 +6,10 @@ import { TILE, type Layout, type Point } from "./layout";
 import { box, canvasTexture, type Dimensions } from "./set";
 import { shortPercent, type finaleBars } from "./show";
 
-const REST = "#8a8375";
+/** Dark and thin, because it is not a choice. */
+const REST = "#454037";
 const WIDTH = 1.34;
+const REST_WIDTH = 0.62;
 const LABEL = { width: 1.8, height: 1.05 };
 
 export interface Bars {
@@ -17,6 +19,8 @@ export interface Bars {
   /** Each bar's height as drawn, and the height of the whole axis. "Everything else" is last. */
   heights: number[];
   full: number;
+  /** Around each choice: its character, bar and label. Opposite corners. */
+  boxes: [Point, Point][];
 }
 
 export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeof finaleBars> & { picked?: number }, layout: Layout, d: Dimensions, theme: Theme): Bars {
@@ -41,7 +45,10 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
   plain(box(right - left + 0.8, 0.07, 0.06, middle, floor - 0.035, z + 0.56), "#7d5c38");
 
   // The same axis lines run behind every bar, so heights can be compared.
-  const marks = [0.5, 1].map((share) => ({ y: floor + share * full, text: `${axis * share * 100}%` }));
+  const gap = axis > 0.5 ? 25 : axis > 0.2 ? 10 : 5;
+  const end = Math.round(axis * 100);
+  const steps = Array.from({ length: Math.floor(end / gap) }, (_, i) => (i + 1) * gap).filter((v) => end - v >= gap / 2 || v === end);
+  const marks = [...new Set([...steps, end])].map((v) => ({ y: floor + (v / end) * full, text: `${v}%` }));
   plain(mergeGeometries(marks.map(({ y }) => box(right - left, 0.03, 0.02, middle, y, z - 0.6))), "#4d463b");
 
   const front = (colour: string, list: number[]) => {
@@ -49,7 +56,7 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
     const shade = new THREE.Color(colour).multiplyScalar(picked === undefined ? 1 : 0.16);
     const geometry = mergeGeometries(
       list.map((i) => {
-        const bar = box(WIDTH, heights[i], 0.9, x(i), floor + heights[i] / 2, z);
+        const bar = box(i === best.length ? REST_WIDTH : WIDTH, heights[i], 0.9, x(i), floor + heights[i] / 2, z);
         const normal = bar.attributes.normal;
         const paint = new Float32Array(normal.count * 3);
         for (let k = 0; k < normal.count; k++) {
@@ -71,7 +78,7 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
     c.textBaseline = "middle";
     all.forEach((p, i) => {
       const at = cell.w * (i + 0.5);
-      c.fillStyle = theme.chalk;
+      c.fillStyle = i === best.length ? "#8a8375" : theme.chalk;
       c.font = `700 88px ${theme.value}`;
       c.fillText(shortPercent(p), at, 52);
       if (i === best.length) return;
@@ -94,19 +101,28 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
     const map = canvasTexture(Math.round(width * 200), Math.round(height * 200), (c) => {
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillStyle = "#c9c1b1";
+      if (words.length > 1) {
+        // The axis lines stop behind these words.
+        c.fillStyle = "#100f0d";
+        c.fillRect(0, 0, width * 200, height * 200);
+      }
+      c.fillStyle = words.length > 1 ? "#9a9284" : "#c9c1b1";
       const line = (height * 200) / words.length;
       words.forEach((word, i) => {
-        c.font = `${i ? 500 : 700} ${line * 0.78}px ${theme.heading}`;
-        c.fillText(word, width * 100, line * (i + 0.55));
+        c.font = `${i ? 500 : 700} ${line * (words.length > 1 ? 0.7 : 0.78)}px ${theme.heading}`;
+        c.fillText(word, width * 100, line * (i + 0.55), width * 190);
       });
     });
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map, transparent: true }));
     plane.position.set(...at);
     group.add(plane);
   };
-  for (const { y, text: mark } of marks) text([mark], 1.5, 0.72, [left - 0.85, y, z - 0.5]);
-  text(["Everything else", `${others} characters`], 2.9, 1.35, [x(best.length), floor + heights[best.length] + 0.8, z + 0.2]);
+  for (const { y, text: mark } of marks) text([mark], 1.3, 0.62, [left - 0.75, y, z - 0.5]);
+  text(["Everything else", `${others} others, not a choice`], 3.1, 1.2, [x(best.length), floor + heights[best.length] + 0.72, z + 0.2]);
 
-  return { group, tops: best.map((_, i): Point => [x(i), floor + heights[i], z + 0.2]), heights, full };
+  const boxes = best.map((_, i): [Point, Point] => [
+    [x(i) - step * 0.47, floor - 0.12 - LABEL.height, z + 0.57],
+    [x(i) + step * 0.47, floor + heights[i] + TILE.height + 0.08, z + 0.45],
+  ]);
+  return { group, tops: best.map((_, i): Point => [x(i), floor + heights[i], z + 0.2]), heights, full, boxes };
 }

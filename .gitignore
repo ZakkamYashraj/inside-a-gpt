@@ -10,3 +10,6 @@ web/test-results/
 
 # The one model file the website needs. Commit it only when the checkpoint changes.
 !web/public/model/model.fp16.onnx
+
+# Contact sheets of the motion tests, for review.
+web/previews/
