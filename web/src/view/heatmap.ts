@@ -107,7 +107,7 @@ export class Heatmap {
 
   private available(): number {
     const width = this.scroller.parentElement!.clientWidth - 2; // the border
-    return Math.floor(Math.min(width, Math.max(320, innerHeight * 0.8)));
+    return Math.floor(Math.min(width, Math.max(320, innerHeight * 0.6)));
   }
 
   private fitCell(): number {
@@ -158,11 +158,12 @@ export class Heatmap {
     // Quiet stripes, but no part of them is the plain black of a zero weight.
     c.fillStyle = this.theme.stage;
     c.fillRect(0, 0, 8, 8);
-    c.fillStyle = c.strokeStyle = this.theme.curtain;
+    c.fillStyle = "#000";
     c.globalAlpha = 0.35;
     c.fillRect(0, 0, 8, 8);
-    c.globalAlpha = 1;
-    c.lineWidth = 2;
+    c.strokeStyle = this.theme.curtain;
+    c.globalAlpha = 0.55;
+    c.lineWidth = 1.5;
     c.beginPath();
     for (const offset of [-8, 0, 8]) {
       c.moveTo(offset, 8);

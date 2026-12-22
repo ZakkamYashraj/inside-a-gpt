@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exactWeight, headTop, heatColour, percent } from "../src/view/format";
+import { exactWeight, formatWeight, headTop, heatColour, percent } from "../src/view/format";
+import { describeHead } from "../src/view/pattern";
 
 describe("how values are shown", () => {
   it("writes a weight so the exact 32-bit number can be read back", () => {
@@ -20,9 +21,46 @@ describe("how values are shown", () => {
     expect(headTop(Float32Array.from([1, 0, 0.75, 0.25]), 2)).toBe(0.75);
   });
 
+  it("shows three decimals and never a small weight as zero", () => {
+    expect(formatWeight(0.123456)).toBe("0.123");
+    expect(formatWeight(0.0004999)).toBe("<0.001");
+    expect(formatWeight(1e-30)).toBe("<0.001");
+    expect(formatWeight(0.0005)).toBe("0.001");
+    expect(formatWeight(0)).toBe("0");
+  });
+
   it("never rounds a small probability down to nothing", () => {
     expect(percent(0.000001)).toBe("<0.01%");
     expect(percent(0)).toBe("0.00%");
     expect(percent(0.12345)).toBe("12.35%");
+  });
+});
+
+describe("the sentence about a head", () => {
+  const chars = Array.from("ab cde");
+  const T = chars.length;
+  /** A matrix where each row gives `share` to one column and spreads the rest. */
+  const matrix = (column: (row: number) => number, share: number) =>
+    Float32Array.from({ length: T * T }, (_, i) => {
+      const [row, col] = [Math.floor(i / T), i % T];
+      if (col > row) return 0;
+      if (row === 0) return 1;
+      return col === column(row) ? share : (1 - share) / row;
+    });
+
+  it("names the pattern and its average weight", () => {
+    expect(describeHead(matrix((r) => r - 1, 0.9), chars)).toBe(
+      "Here, this head mostly looks at the previous character (average weight 0.900).",
+    );
+    expect(describeHead(matrix((r) => r, 0.8), chars)).toContain("mostly looks at itself (average weight 0.800)");
+    expect(describeHead(matrix(() => 0, 0.9), chars)).toContain("the first character of the text");
+  });
+
+  it("says when there is no clear pattern", () => {
+    expect(describeHead(matrix((r) => r - 1, 0.45), chars)).toContain("no clear pattern");
+  });
+
+  it("says when the text is too short", () => {
+    expect(describeHead(Float32Array.from([1, 0, 0.5, 0.5]), ["a", "b"])).toContain("too short");
   });
 });

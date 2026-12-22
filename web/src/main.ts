@@ -5,8 +5,9 @@ import { fetchOk, loadSavedTrace } from "./saved";
 import { readTheme } from "./theme";
 import { CharTokenizer } from "./tokenizer";
 import { attentionMatrix, attentionRow, nextCharacterProbabilities, top, visible, type Trace } from "./trace";
-import { characterName, exactWeight, headTop, percent } from "./view/format";
+import { characterName, exactWeight, formatWeight, headTop, percent } from "./view/format";
 import { Heatmap, type Cell } from "./view/heatmap";
+import { describeHead } from "./view/pattern";
 import runtimeUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import "./style.css";
 
@@ -15,12 +16,14 @@ declare const __MODEL_COMPRESSED__: number;
 
 const BASE = import.meta.env.BASE_URL;
 const MAX_TOKENS = 256;
+const STARTERS = ["To be, or not to b", "ROMEO:\nO, ", "First Citizen:\nBefore we "];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = $<HTMLTextAreaElement>("text");
 const loadButton = $<HTMLButtonElement>("load");
 const zoomButton = $<HTMLButtonElement>("zoom");
 const brighten = $<HTMLInputElement>("brighten");
+const fullButton = $<HTMLButtonElement>("full");
 const sentence = $("sentence");
 
 let tokenizer: CharTokenizer;
@@ -32,6 +35,7 @@ let heatmap: Heatmap;
 let selected: Cell = { row: 0, col: 0 };
 let block = 0;
 let head = 0;
+let full = false;
 let client: ModelClient | undefined;
 let loading: Promise<ModelClient> | undefined;
 
@@ -94,10 +98,11 @@ function showMatrix(): void {
   const matrix = attentionMatrix(shown, block, head);
   const scaleTop = brighten.checked ? headTop(matrix, characters.length) : 1;
   heatmap.setData(matrix, characters, scaleTop);
-  $("middle").textContent = (scaleTop / 2).toFixed(brighten.checked ? 3 : 1);
-  $("top").textContent = brighten.checked ? scaleTop.toFixed(3) : "1";
+  $("pattern").textContent = describeHead(matrix, characters);
+  $("middle").textContent = brighten.checked ? formatWeight(scaleTop / 2) : "0.5";
+  $("top").textContent = brighten.checked ? formatWeight(scaleTop) : "1";
   $("scale-note").textContent = brighten.checked
-    ? `Scale changes with the head: full colour now means ${scaleTop.toFixed(3)} or more, the largest weight in this head below the first row. Do not compare colours between heads.`
+    ? `Scale changes with the head: full colour now means ${formatWeight(scaleTop)} or more, the largest weight in this head below the first row. Do not compare colours between heads.`
     : "Same scale, 0 to 1, for every block and head, so colours can be compared.";
 }
 
@@ -116,10 +121,11 @@ function showCell(cell: Cell): void {
     line("Weight", "Blocked", "weight");
     line("", `Character ${col + 1} comes later, so character ${row + 1} cannot look at it.`);
   } else {
-    line("Weight", exactWeight(weight), "weight");
+    line("Weight", full ? exactWeight(weight) : formatWeight(weight), "weight");
     line("", `${percent(weight)} of this character's attention`);
   }
-  $("readout").replaceChildren(list);
+  $("cell").replaceChildren(list);
+  fullButton.hidden = blocked;
 
   const tiles = sentence.querySelectorAll<HTMLElement>(".ch");
   tiles.forEach((tile) => tile.classList.remove("looking", "looked"));
@@ -179,7 +185,7 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
     }
     status("Model ready.");
     loadButton.textContent = "Model loaded";
-    $("size").textContent = "";
+    $("size").textContent = "Try a starter:";
     return (client = next);
   })().catch((error: Error) => {
     loading = undefined; // allow another try
@@ -227,11 +233,11 @@ async function describeDownload(): Promise<void> {
   if (loading) return;
   if (missing === 0) {
     loadButton.textContent = "Load model (saved on this device)";
-    $("size").textContent = "The model and its runtime are saved on this device, so nothing more is downloaded.";
+    $("size").textContent = "Try a starter (the model is saved on this device):";
   } else {
     const size = `about ${Math.round(missing / 1e6)} MB compressed download`;
     loadButton.textContent = `Load model (${size})`;
-    $("size").textContent = `Typing or pressing the button downloads the model and its runtime: ${size}.`;
+    $("size").textContent = `Try a starter. Your first click (or typing) downloads the model, about ${Math.round(missing / 1e6)} MB:`;
   }
 }
 
@@ -258,6 +264,21 @@ async function start(): Promise<void> {
   chooser("head", "Head", heads, (i) => (head = i));
   await describeDownload();
   showTrace(saved);
+  input.placeholder = saved.text;
+  for (const text of STARTERS) {
+    const button = element("button", text.replaceAll("\n", "↵ "));
+    button.addEventListener("click", () => {
+      input.value = text;
+      void refresh();
+    });
+    $("starters").append(button);
+  }
+  fullButton.addEventListener("click", () => {
+    full = !full;
+    fullButton.setAttribute("aria-pressed", String(full));
+    fullButton.textContent = full ? "Show 3 decimals" : "Show full value";
+    showCell(selected);
+  });
 
   input.addEventListener("input", () => void refresh());
   loadButton.addEventListener("click", () => void loadModel().then(refresh, () => {}));

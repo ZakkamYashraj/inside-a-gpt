@@ -56,8 +56,14 @@ async function expectCell(page: Page, block: number, head: number, row: number, 
   if (col > row) {
     await expect(page.locator("#readout .weight")).toHaveText("Blocked");
   } else {
-    const shown = Number(await page.locator("#readout .weight").textContent());
-    expect(Math.fround(shown)).toBe(await weight(page, block, head, row, col));
+    const value = await weight(page, block, head, row, col);
+    const rounded = value === 0 ? "0" : value < 0.0005 ? "<0.001" : value.toFixed(3);
+    await expect(page.locator("#readout .weight")).toHaveText(rounded);
+    // The full value on request is exactly the Trace's.
+    // dispatchEvent, so that keyboard focus stays on the map.
+    await page.locator("#full").dispatchEvent("click");
+    expect(Math.fround(Number(await page.locator("#readout .weight").textContent()))).toBe(value);
+    await page.locator("#full").dispatchEvent("click");
   }
 }
 
@@ -94,6 +100,7 @@ test("colour is linear in the weight and future cells are not painted as zero", 
   const [r, g] = await painted(page, 3, 25);
   expect(r).toBeGreaterThanOrEqual(g);
   expect(close(await painted(page, 3, 25), expected(0, 1))).toBe(false);
+  expect(r).toBeLessThan(80); // quiet: near black, with faint stripes
   await expect(page.locator("#scale-note")).toContainText("Same scale, 0 to 1");
 
   await page.check("#brighten");
@@ -258,4 +265,91 @@ test("stays responsive with 256 characters", async ({ page }) => {
   const row = Number(/character (\d+)/.exec((await page.locator("#readout .from").textContent())!)![1]) - 1;
   const col = Number(/character (\d+)/.exec((await page.locator("#readout .to").textContent())!)![1]) - 1;
   await expectCell(page, 0, 5, row, col);
+});
+
+test("a small weight is never shown as zero", async ({ page }) => {
+  await open(page);
+  const cell = await page.evaluate(() => {
+    const { data, shape } = (window as any).insideGpt.shown().outputs.attention;
+    const T = shape[2];
+    for (let row = T - 1; row > 0; row--)
+      for (let col = 0; col <= row; col++) if (data[row * T + col] > 0 && data[row * T + col] < 0.0005) return [row, col];
+  });
+  const at = await centre(page, cell![0], cell![1]);
+  await page.mouse.click(at.x, at.y);
+  await expect(page.locator("#readout .weight")).toHaveText("<0.001");
+  await expectCell(page, 0, 0, cell![0], cell![1]);
+  await page.click("#full");
+  await expect(page.locator("#full")).toHaveText("Show 3 decimals");
+  await expect(page.locator("#readout .weight")).not.toHaveText("<0.001");
+});
+
+test("the sentence about the head agrees with the Trace", async ({ page }) => {
+  await open(page);
+  const seen = new Set<string>();
+  for (let block = 0; block < 6; block++) {
+    for (const head of [0, 3]) {
+      await choose(page, block, head);
+      const text = (await page.locator("#pattern").textContent())!;
+      // Work out the named pattern's average again, separately.
+      const [, name, stated] = /(?:looks at|looking at) (.+) \(average weight (.+)\)\./.exec(text)!;
+      const average = await page.evaluate(
+        ([b, h, pattern]) => {
+          const trace = (window as any).insideGpt.shown();
+          const { data, shape } = trace.outputs.attention;
+          const T = shape[2];
+          const chars = Array.from(trace.text as string);
+          let sum = 0;
+          let rows = 0;
+          for (let r = 1; r < T; r++) {
+            let c = -1;
+            if (pattern === "the previous character") c = r - 1;
+            else if (pattern === "itself") c = r;
+            else if (pattern === "the character two places back") c = r - 2;
+            else if (pattern === "the first character of the text") c = r >= 2 ? 0 : -1;
+            else c = Math.max(chars.lastIndexOf(" ", r - 1), chars.lastIndexOf("\n", r - 1));
+            if (c < 0) continue;
+            sum += data[((Number(b) * shape[1] + Number(h)) * T + r) * T + c];
+            rows++;
+          }
+          return sum / rows;
+        },
+        [block, head, name] as const,
+      );
+      expect(stated).toBe(average < 0.0005 ? "<0.001" : average.toFixed(3));
+      expect(text.includes("mostly")).toBe(average > 0.5);
+      seen.add(text);
+    }
+  }
+  expect(seen.size).toBeGreaterThan(3);
+});
+
+test("the placeholder is the saved run's text", async ({ page }) => {
+  await open(page);
+  const saved = await page.evaluate(() => (window as any).insideGpt.shown().text as string);
+  expect(await page.locator("#text").getAttribute("placeholder")).toBe(saved);
+});
+
+test("a starter prompt says it downloads, then runs", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (r) => r.url().endsWith(".onnx") && requests.push(r.url()));
+  await open(page);
+  await expect(page.locator("#size")).toContainText("first click (or typing) downloads the model, about 24 MB");
+  await expect(page.locator("#starters button")).toHaveCount(3);
+  expect(requests).toEqual([]);
+  for (const i of [1, 0, 2]) {
+    await page.locator("#starters button").nth(i).click();
+    const text = await page.locator("#text").inputValue();
+    await expect.poll(() => page.evaluate(() => (window as any).insideGpt.shown().text), { timeout: 60_000 }).toBe(text);
+    await expect(page.locator("#problem")).toHaveText("");
+  }
+  expect(requests).toHaveLength(1);
+  await expect(page.locator("#size")).toHaveText("Try a starter:");
+});
+
+test("most of the map is on screen at 1440 by 900", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page);
+  const map = (await page.locator("#map").boundingBox())!;
+  expect((900 - map.y) / map.height).toBeGreaterThanOrEqual(0.8);
 });

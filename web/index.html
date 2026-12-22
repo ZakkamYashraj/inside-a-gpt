@@ -8,19 +8,24 @@
     <title>Inside a GPT</title>
   </head>
   <body>
-    <header>
+    <header class="masthead">
       <h1>Inside a GPT</h1>
       <p>A small model trained on Shakespeare reads your text and predicts the <strong>next character</strong>.</p>
     </header>
 
     <section aria-label="Your text">
       <label for="text">Your text</label>
-      <textarea id="text" rows="2" placeholder="To be, or not to b" spellcheck="false" autocapitalize="off" disabled></textarea>
-      <div class="bar-row">
-        <button id="load" disabled>Load model</button>
-        <span id="count"></span>
+      <div class="composer">
+        <textarea id="text" rows="2" spellcheck="false" autocapitalize="off" disabled></textarea>
+        <div class="actions">
+          <button id="load" disabled>Load model</button>
+          <span id="count"></span>
+        </div>
       </div>
-      <p id="size"></p>
+      <div class="starters">
+        <span id="size"></span>
+        <span id="starters"></span>
+      </div>
       <p id="status" role="status"></p>
       <progress id="progress" max="100" hidden></progress>
       <p id="problem" role="alert"></p>
@@ -31,9 +36,12 @@
     <main>
       <section class="attention" aria-labelledby="attention-title">
         <h2 id="attention-title">Where each character looks</h2>
-        <p>Read one row across: it shows how that character shares its attention among itself and the characters before it. Each row adds up to 1.</p>
-        <fieldset class="choice" id="block"><legend>Block</legend></fieldset>
-        <fieldset class="choice" id="head"><legend>Head</legend></fieldset>
+        <p class="how">Each row shows where one character looks, and adds up to 1.</p>
+        <div class="choosers">
+          <fieldset class="choice" id="block"><legend>Block</legend></fieldset>
+          <fieldset class="choice" id="head"><legend>Head</legend></fieldset>
+        </div>
+        <p id="pattern" aria-live="polite"></p>
 
         <p class="axis">Columns: the character it looks at →</p>
         <div class="map">
@@ -61,7 +69,10 @@
       </section>
 
       <div class="side">
-        <section class="readout cue-card" id="readout" aria-live="polite" aria-label="Selected cell"></section>
+        <section class="readout cue-card" id="readout" aria-label="Selected cell">
+          <div id="cell" aria-live="polite"></div>
+          <button id="full" aria-pressed="false">Show full value</button>
+        </section>
 
         <section aria-labelledby="sentence-title">
           <h2 id="sentence-title">The text</h2>
