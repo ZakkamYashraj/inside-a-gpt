@@ -1,5 +1,9 @@
 import { defineConfig } from "@playwright/test";
 
+// SITE_URL points the same tests at a published site instead of a local build.
+const site = process.env.SITE_URL;
+const local = "http://127.0.0.1:4173/inside-a-gpt/";
+
 export default defineConfig({
   testDir: "tests",
   testMatch: "*.spec.ts",
@@ -7,13 +11,9 @@ export default defineConfig({
   timeout: 240_000,
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:4173/inside-a-gpt/",
+    baseURL: site ?? local,
     // Locally use the Edge that Windows already has; CI installs Chromium.
     channel: process.env.CI ? undefined : "msedge",
   },
-  webServer: {
-    command: "node tests/pages-server.mjs --test-files",
-    url: "http://127.0.0.1:4173/inside-a-gpt/",
-    reuseExistingServer: false,
-  },
+  webServer: site ? undefined : { command: "node tests/pages-server.mjs --test-files", url: local, reuseExistingServer: false },
 });

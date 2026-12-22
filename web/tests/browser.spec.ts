@@ -6,11 +6,13 @@ const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta
 const manifest = read("../../fixtures/golden/manifest.json");
 const tolerances = read("../../export/tolerances.json");
 const FLOAT32 = new URL("../../export/build/model.fp32.onnx", import.meta.url);
+const SITE = process.env.SITE_URL;
+const BASE = SITE ?? "http://127.0.0.1:4173/inside-a-gpt/";
 const report: Record<string, unknown> = {};
 
 test.afterAll(() => {
   mkdirSync(new URL("../test-results/", import.meta.url), { recursive: true });
-  writeFileSync(new URL("../test-results/report.json", import.meta.url), JSON.stringify(report, null, 2));
+  writeFileSync(new URL(`../test-results/report${SITE ? "-live" : ""}.json`, import.meta.url), JSON.stringify(report, null, 2));
 });
 
 async function open(page: Page) {
@@ -19,6 +21,13 @@ async function open(page: Page) {
   page.on("request", (r) => requests.push(r.url()));
   page.on("response", (r) => r.status() >= 400 && problems.push(`${r.status()} ${r.url()}`));
   page.on("pageerror", (e) => problems.push(e.message));
+  // A published site has no golden data, so hand it over from this computer.
+  if (SITE) {
+    await page.route("**/__test__/golden/*", (route) => {
+      const name = route.request().url().split("/").pop()!;
+      return route.fulfill({ body: readFileSync(new URL(`../../fixtures/golden/${name}`, import.meta.url)) });
+    });
+  }
   const start = Date.now();
   await page.goto("./");
   await expect(page.locator("#source")).toContainText("Saved run from the real model");
@@ -113,7 +122,7 @@ async function compareWithGolden({ manifest, tolerances }: { manifest: any; tole
 
 for (const kind of ["float16", "float32"] as const) {
   test(`${kind} in the browser matches PyTorch`, async ({ page }) => {
-    test.skip(kind === "float32" && !existsSync(FLOAT32), "run: python -m export.export_onnx");
+    test.skip(kind === "float32" && (!!SITE || !existsSync(FLOAT32)), "float32 is tested locally only");
     const { problems } = await open(page);
     if (kind === "float32") {
       await page.evaluate(() => (window as any).insideGpt.load("__test__/build/model.fp32.onnx").then(() => {}));
@@ -141,7 +150,7 @@ test("shows the saved run first and downloads the model only when asked", async 
     const t = (window as any).insideGpt.shown();
     return { text: t.text, logits: Array.from(t.outputs.logits.data as Float32Array) };
   });
-  await expect(page.locator("#load")).toContainText("MB");
+  await expect(page.locator("#load")).toContainText("about 24 MB compressed download");
 
   const start = Date.now();
   await page.click("#load");
@@ -157,7 +166,7 @@ test("shows the saved run first and downloads the model only when asked", async 
   const difference = Math.max(...live.map((v, i) => Math.abs(v - saved.logits[i])));
   expect(difference).toBeLessThanOrEqual(tolerances.LIMITS.float16.logits);
 
-  expect(requests.filter((u) => !u.startsWith("http://127.0.0.1:4173/inside-a-gpt/") && !u.startsWith("blob:"))).toEqual([]);
+  expect(requests.filter((u) => !u.startsWith(BASE) && !u.startsWith("blob:"))).toEqual([]);
   expect(problems).toEqual([]);
 });
 

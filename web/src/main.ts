@@ -5,7 +5,7 @@ import { CharTokenizer } from "./tokenizer";
 import { attentionRow, nextCharacterProbabilities, top, visible, type Trace } from "./trace";
 import "./style.css";
 
-declare const __WASM_BYTES__: number;
+declare const __COMPRESSED_BYTES__: number;
 
 const BASE = import.meta.env.BASE_URL;
 const MAX_TOKENS = 256;
@@ -121,7 +121,7 @@ async function start(): Promise<void> {
   for (let i = 0; i < blocks; i++) blockSelect.add(new Option(`Block ${i + 1}`));
   for (let i = 0; i < heads; i++) headSelect.add(new Option(`Head ${i + 1}`));
 
-  const size = `${megabytes(info.bytes + __WASM_BYTES__)} before compression`;
+  const size = `about ${Math.round(__COMPRESSED_BYTES__ / 1e6)} MB compressed download`;
   loadButton.textContent = `Load model (${size})`;
   $("size").textContent = `Typing or pressing the button downloads the model and its runtime: ${size}.`;
   render(saved);

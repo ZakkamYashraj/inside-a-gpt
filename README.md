@@ -10,7 +10,7 @@ The plan is in [PLAN.md](PLAN.md).
 ## What you can do today
 
 - See a saved run from the real model as soon as the page opens, with no large download.
-- Type your own text. The model then downloads once (36.5 MB before compression) and runs on
+- Type your own text. The model then downloads (about 24 MB, compressed download) and runs on
   your own device. Your text is not sent anywhere.
 - Read the top ten probabilities for the next character, and the attention weights from the
   last character for any block and head.
