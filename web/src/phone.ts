@@ -77,3 +77,36 @@ export function fitKeyboard(typing: boolean): void {
     root.style.removeProperty("--app-top");
   }
 }
+
+/** The height of a line in the text box, as in phone.css. */
+const LINE = 20;
+
+/** Text that wraps fills the box with two whole lines, the last two unless someone is editing further up. */
+export function showWholeLines(box: HTMLTextAreaElement): void {
+  const at = box.scrollTop;
+  box.classList.remove("wrapped");
+  if (!document.documentElement.classList.contains("phone")) return;
+  box.classList.toggle("wrapped", box.scrollHeight > box.clientHeight + 1);
+  const editing = document.activeElement === box && box.selectionEnd < box.value.length;
+  box.scrollTop = editing ? Math.round(at / LINE) * LINE : box.scrollHeight;
+}
+
+/** The browser scrolls the box by any amount, to follow a finger or the cursor. It comes to rest on a whole line. */
+export function restOnLines(box: HTMLTextAreaElement): void {
+  let still = 0;
+  box.addEventListener("scroll", () => {
+    clearTimeout(still);
+    still = window.setTimeout(() => {
+      const whole = Math.round(box.scrollTop / LINE) * LINE;
+      if (box.classList.contains("wrapped") && Math.abs(box.scrollTop - whole) > 0.5) box.scrollTop = whole;
+    }, 100);
+  });
+  // The text wraps elsewhere when the box gets wider or narrower.
+  let width = 0;
+  new ResizeObserver(() => {
+    if (box.clientWidth === width) return;
+    width = box.clientWidth;
+    showWholeLines(box);
+  }).observe(box);
+  box.addEventListener("blur", () => showWholeLines(box));
+}

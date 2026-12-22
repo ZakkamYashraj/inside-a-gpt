@@ -2,7 +2,7 @@
 import { isStored, removeOld, type Asset } from "./assets";
 import { ModelClient, WorkerError } from "./model";
 import { Player } from "./player";
-import { arrange, fitKeyboard, listenToMenu, turn as turnPhone } from "./phone";
+import { arrange, fitKeyboard, listenToMenu, restOnLines, showWholeLines, turn as turnPhone } from "./phone";
 import { fetchOk, loadSavedPick, loadSavedTrace } from "./saved";
 import { HEAD_COLOURS, tooFaint } from "./scene/colours";
 import { chooseBeams, LONGEST_ROW, MOST_CHARACTERS, PHONE_ROW, splitRows } from "./scene/layout";
@@ -1164,6 +1164,7 @@ function countCharacters(): void {
   write("count", `${Array.from(input.value).length} / ${MOST_READ}`);
   document.querySelector(".entry")!.classList.toggle("filled", input.value !== "");
   $("count").title = `Characters. The model reads at most ${MOST_READ}.`;
+  showWholeLines(input);
 }
 
 // Run the newest text only: typing faster than the model must not queue old runs.
@@ -1329,6 +1330,7 @@ async function start(): Promise<void> {
     $("starters").append(button);
   }
   input.addEventListener("input", typed);
+  restOnLines(input);
   $("run").addEventListener("mousedown", (e) => e.preventDefault());
   $("run").addEventListener("click", playText);
   loadButton.addEventListener("click", () => void loadModel().then(() => (input.value ? refresh() : undefined), () => {}));

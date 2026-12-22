@@ -380,3 +380,62 @@ test("the ten values, their bars and the sizes under the front row equal the Tra
   }
   await context.close();
 });
+
+for (const [width, height] of [[360, 640], [375, 667], [412, 915], [812, 375]])
+  test(`at ${width} by ${height} the text box never shows part of a line`, async ({ browser, baseURL }) => {
+    const { context, page } = await phoneAt(browser, baseURL, width, height);
+    await open(page);
+    const box = page.locator("#text");
+    /** Text cut off at the top or bottom would have ink right at that edge. */
+    const inkAtEdges = async () => {
+      const shot = (await box.screenshot({ caret: "hide", animations: "disabled" })).toString("base64");
+      return page.evaluate(async (data) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+        const pen = canvas.getContext("2d")!;
+        pen.drawImage(image, 0, 0);
+        // Two pixels to one: the row just inside the border, away from the corners.
+        const ink = (y: number) => {
+          const { data } = pen.getImageData(12, y, image.width - 24, 1);
+          let brightest = 0;
+          for (let i = 0; i < data.length; i += 4) brightest = Math.max(brightest, data[i]);
+          return brightest > 60;
+        };
+        return [ink(4), ink(image.height - 5)];
+      }, shot);
+    };
+    const whole = async (what: string, atEnd = true) => {
+      // The box is still once nothing has scrolled it for a moment.
+      await page.waitForTimeout(250);
+      expect(await inkAtEdges(), what).toEqual([false, false]);
+      const r = await box.evaluate((e: HTMLTextAreaElement) => ({ left: e.scrollHeight - e.clientHeight - e.scrollTop, height: e.getBoundingClientRect().height }));
+      if (atEnd) expect(Math.abs(r.left), `${what}: not at the end`).toBeLessThanOrEqual(1);
+      expect(r.height, what).toBeCloseTo(44, 0);
+    };
+
+    await whole("the example");
+    // The first pick is saved, so it needs no download.
+    await page.locator("#choices button").first().click();
+    await expect(box).toHaveValue(SAVED + "s");
+    await whole("after a pick");
+
+    await box.tap();
+    for (const text of ["O", "O Romeo, Romeo, wherefore art thou", "ROMEO:\nO, she", "To be, or not to be. ".repeat(13).slice(0, 256), "O\n".repeat(128)]) {
+      await box.fill(text);
+      await whole(`${text.length} characters, typing`);
+    }
+    await box.pressSequentially("\b");
+    // Wherever it is scrolled to, it settles on whole lines.
+    for (const to of [0, 31, 100]) {
+      await box.evaluate((e, top) => (e.scrollTop = top), to);
+      await whole(`scrolled to ${to}`, false);
+    }
+    await box.fill("To be, or not to be. ".repeat(13).slice(0, 256));
+    await box.evaluate((e: HTMLElement) => e.blur());
+    await whole("256 characters, at rest");
+    await page.setViewportSize({ width: height, height: width });
+    await whole("256 characters, turned");
+    await context.close();
+  });
