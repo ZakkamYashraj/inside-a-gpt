@@ -1,0 +1,5 @@
+body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; background: #12110f; color: #ede6d6; }
+textarea { width: 100%; box-sizing: border-box; font: inherit; }
+#problem { white-space: pre-line; color: #ffc46b; }
+#tokens { font-family: monospace; overflow-wrap: anywhere; }
+td { padding: 0 1rem 0 0; font-family: monospace; }

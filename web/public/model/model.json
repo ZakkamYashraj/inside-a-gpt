@@ -1,0 +1,6 @@
+{
+ "file": "model.fp16.onnx",
+ "bytes": 21643209,
+ "sha256": "75cecb3d948e1db3f06073afe254ce40535650e2b25ab23e6e0190b14c39f42b",
+ "checkpoint_sha256": "32650f67322d11fbcc877f1eb70c1d8fc708356a0af4ce6403ba7135e8a783fb"
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Inside a GPT: test page</title>
+  </head>
+  <body>
+    <h1>Inside a GPT</h1>
+    <p>Test page. A small model trained on Shakespeare predicts the <strong>next character</strong>.</p>
+    <label for="text">Your text</label>
+    <textarea id="text" rows="3" placeholder="To be, or not to b" disabled></textarea>
+    <p id="count"></p>
+    <p id="problem" role="alert"></p>
+    <p id="size"></p>
+    <button id="load" disabled>Load model</button>
+    <p id="status" role="status"></p>
+
+    <h2 id="source"></h2>
+    <p id="tokens"></p>
+    <h3>Probability of the next character</h3>
+    <table><tbody id="next"></tbody></table>
+    <h3>Attention from the last character</h3>
+    <select id="block" aria-label="Block"></select>
+    <select id="head" aria-label="Head"></select>
+    <table><tbody id="attention"></tbody></table>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

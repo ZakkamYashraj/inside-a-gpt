@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+.pytest_cache/
+export/build/
+*.onnx
+*.pt
+node_modules/
+web/dist/
+web/test-results/
+
+# The one model file the website needs. Commit it only when the checkpoint changes.
+!web/public/model/model.fp16.onnx

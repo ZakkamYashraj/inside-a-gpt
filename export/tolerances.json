@@ -1,0 +1,21 @@
+{
+  "LIMITS": {
+    "float32": {
+      "logits": 0.0001,
+      "attention": 2e-05,
+      "residuals": 0.0002,
+      "attn_out": 4e-05,
+      "mlp_out": 0.0001,
+      "probabilities": 3e-05
+    },
+    "float16": {
+      "logits": 0.02,
+      "attention": 0.002,
+      "residuals": 0.02,
+      "attn_out": 0.005,
+      "mlp_out": 0.015,
+      "probabilities": 0.005
+    }
+  },
+  "PROBABILITY_TIE": 0.005
+}

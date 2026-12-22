@@ -1,0 +1,82 @@
+{
+ "text": "To be, or not to be, that is the ",
+ "ids": [
+  32,
+  53,
+  1,
+  40,
+  43,
+  6,
+  1,
+  53,
+  56,
+  1,
+  52,
+  53,
+  58,
+  1,
+  58,
+  53,
+  1,
+  40,
+  43,
+  6,
+  1,
+  58,
+  46,
+  39,
+  58,
+  1,
+  47,
+  57,
+  1,
+  58,
+  46,
+  43,
+  1
+ ],
+ "computedBy": "PyTorch, float32",
+ "checkpoint_sha256": "32650f67322d11fbcc877f1eb70c1d8fc708356a0af4ce6403ba7135e8a783fb",
+ "arrays": {
+  "logits": {
+   "offset": 0,
+   "shape": [
+    33,
+    65
+   ]
+  },
+  "attention": {
+   "offset": 2145,
+   "shape": [
+    6,
+    6,
+    33,
+    33
+   ]
+  },
+  "residuals": {
+   "offset": 41349,
+   "shape": [
+    7,
+    33,
+    384
+   ]
+  },
+  "attn_out": {
+   "offset": 130053,
+   "shape": [
+    6,
+    33,
+    384
+   ]
+  },
+  "mlp_out": {
+   "offset": 206085,
+   "shape": [
+    6,
+    33,
+    384
+   ]
+  }
+ }
+}
