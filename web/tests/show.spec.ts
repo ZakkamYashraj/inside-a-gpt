@@ -247,11 +247,11 @@ for (const [width, height] of [[1440, 900], [1024, 768], [780, 1024]])
   });
 
 // Small windows and the very end of the page are where a change in height moves the page.
-for (const [width, height] of [[1440, 900], [1440, 720], [1024, 768], [780, 1024], [390, 844]])
-  for (const view of width > 400 ? ["3D", "2D"] : ["2D"])
+for (const [width, height] of [[1440, 900], [1440, 720], [1024, 768], [780, 1024]])
+  for (const view of ["3D", "2D"])
     test(`the page stays where it was scrolled to through a flight, a pick and a finished word: ${view} at ${width} by ${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      await open(page, { stage: width > 400 });
+      await open(page);
       await page.getByRole("radio", { name: `${view} view` }).check();
       // As far down as the show goes on: it waits when less than half of the picture is on screen.
       const end = await page.evaluate(() => {

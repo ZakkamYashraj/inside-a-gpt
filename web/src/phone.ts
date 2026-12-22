@@ -16,6 +16,11 @@ function move(node: Element, place: (node: Element) => void): void {
   undo.push(() => mark.replaceWith(node));
 }
 
+/** On its side, a phone has the controls beside the stage. A keyboard that makes the window low is not a turn. */
+export function turn(phone: boolean): void {
+  document.documentElement.classList.toggle("sideways", phone && matchMedia("(orientation: landscape)").matches);
+}
+
 const into = (parent: Element) => (node: Element) => parent.append(node);
 
 export function arrange(phone: boolean): void {
@@ -23,6 +28,7 @@ export function arrange(phone: boolean): void {
   for (const back of undo.reverse()) back();
   undo = [];
   document.documentElement.classList.toggle("phone", phone);
+  turn(phone);
   const tour = $("tour-start");
   tour.textContent = phone ? "Tour" : (tour.dataset.full ?? tour.textContent);
   ($("more") as HTMLDetailsElement).open = phone;

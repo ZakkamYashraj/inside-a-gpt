@@ -16,11 +16,14 @@ export const face = {
   size: FACE,
   vertex: `
     attribute vec4 info; // glyph, level, kind, 1 if pointed at
+    attribute float shade; // 1 as it is, 0 as dark as the stage
     varying vec2 at;
     varying vec4 data;
+    varying float light;
     void main() {
       at = uv;
       data = info;
+      light = shade;
       gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
     }`,
   fragment: `
@@ -29,6 +32,7 @@ export const face = {
     uniform vec3 low, high, chalk, cue;
     varying vec2 at;
     varying vec4 data;
+    varying float light;
     const vec2 size = vec2(${FACE.width.toFixed(2)}, ${FACE.height.toFixed(2)});
     void main() {
       bool selected = data.z == 1.0, empty = data.z == 2.0, later = data.z == 3.0;
@@ -50,7 +54,7 @@ export const face = {
         if (fract(along / 0.2 + 0.25) < 0.5) colour = mix(low, cue, 0.6);
       }
       if (data.w > 0.5 && edge < 0.05) colour = chalk;
-      gl_FragColor = vec4(colour, 1.0);
+      gl_FragColor = vec4(mix(low, colour, light), 1.0);
     }`,
 };
 
@@ -110,11 +114,12 @@ export const beam = {
 /** A strip of bars, up for positive and down for negative. Height is linear in the value. */
 export const strip = {
   vertex: `
-    attribute float line;
+    attribute float line, shade;
     varying vec2 at;
-    varying float row;
+    varying float row, light;
     void main() {
       at = uv;
+      light = shade;
       row = line;
       gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
     }`,
@@ -123,7 +128,7 @@ export const strip = {
     uniform float bars, lines, compare;
     uniform vec3 back, middle, old, ink;
     varying vec2 at;
-    varying float row;
+    varying float row, light;
     void main() {
       vec2 room = vec2(at.x * 1.06 - 0.03, (at.y - 0.5) * 2.24);
       vec3 colour = back;
@@ -146,7 +151,7 @@ export const strip = {
         if (abs(room.y) < 0.035) colour = middle;
         colour = mix(colour, ink, inside);
       }
-      gl_FragColor = vec4(colour, 1.0);
+      gl_FragColor = vec4(mix(back, colour, light), 1.0);
     }`,
 };
 

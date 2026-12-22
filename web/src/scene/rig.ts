@@ -17,14 +17,14 @@ export interface Lamps {
   group: THREE.Group;
   /** `head` -1 leaves every lamp off. Nothing is painted again unless it changed. */
   light(head: number, colours: Rgb[], readings?: string[]): void;
-  /** Numbers are fully in the picture or not there at all. `strength` fades them all. */
-  frame(camera: THREE.Camera, strength: number): void;
+  /** Numbers are fully in the picture or not there at all. `strength` fades them all. `ceiling` is the top of the free part of the picture. */
+  frame(camera: THREE.Camera, strength: number, ceiling?: number): void;
   /** The plates showing now, with their corners and strength. For the tests. */
   plates(): { opacity: number; corners: THREE.Vector3[] }[];
 }
 
 /** On a narrow stage the lamps hang no wider than the longest row, so all six fit an upright picture. */
-export const lampX = (d: Dimensions, i: number) => (i - (COUNT - 1) / 2) * ((d.tall ? (d.half * 2 - 4.4) * 0.95 : d.half * 2 * 0.82) / COUNT);
+export const lampX = (d: Dimensions, i: number) => (i - (COUNT - 1) / 2) * ((d.phone ? (d.half * 2 - 4.4) * 0.95 : d.half * 2 * 0.82) / COUNT);
 
 export function buildLamps(d: Dimensions, theme: Theme): Lamps {
   const group = new THREE.Group();
@@ -66,15 +66,15 @@ export function buildLamps(d: Dimensions, theme: Theme): Lamps {
     cans.push(can.applyMatrix4(tip));
     return new THREE.Mesh(new THREE.CircleGeometry(0.33, 28).translate(0, 0, 0.4).applyMatrix4(tip), new THREE.MeshBasicMaterial());
   });
-  // On a narrow stage the plates shrink, so that neighbours do not overlap.
-  const fit = d.tall ? Math.min(1, (lampX(d, 1) - lampX(d, 0)) / VALUE.width) : 1;
   group.add(new THREE.Mesh(mergeGeometries(cans), new THREE.MeshLambertMaterial({ color: "#4a453d", side: THREE.DoubleSide })), ...lenses);
 
   // One texture for each kind of plate, repainted in place.
-  const kinds = [PLAIN, VALUE].map((size) => {
+  // A phone's lamps hang closer together, so there the weight goes under the number.
+  const stacked = { width: (lampX(d, 1) - lampX(d, 0)) * 0.96, height: 1, up: 0.5, pixels: 220 };
+  const kinds = [PLAIN, d.phone ? stacked : VALUE].map((size) => {
     const map = canvasTexture(size.pixels * COUNT, 128, () => {});
     const plates = Array.from({ length: COUNT }, (_, i) => {
-      const geometry = new THREE.PlaneGeometry(size.width * fit, size.height * fit).translate(lampX(d, i), y + size.up * (d.tall ? 0.9 : 1), z + 0.12);
+      const geometry = new THREE.PlaneGeometry(size.width, size.height).translate(lampX(d, i), y + size.up, z + 0.12);
       const { uv } = geometry.attributes;
       for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / COUNT);
       return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, transparent: true }));
@@ -101,6 +101,19 @@ export function buildLamps(d: Dimensions, theme: Theme): Lamps {
     c.textBaseline = "middle";
     colours.forEach((colour, i) => {
       const lit = i === head;
+      if (readings && d.phone) {
+        const middle = (i + 0.5) * pixels;
+        c.fillStyle = "#1c1a17";
+        c.fillRect(i * pixels + 3, 0, pixels - 6, 128);
+        c.fillStyle = lit ? `rgb(${colour})` : "#1c1a17";
+        c.fillRect(middle - 32, 4, 64, 60);
+        c.font = `800 60px ${theme.heading}`;
+        c.fillStyle = lit ? theme.stage : "#a9a294";
+        c.fillText(String(i + 1), middle, 37);
+        c.font = `600 58px ${theme.value}`;
+        c.fillStyle = lit ? theme.chalk : "#a9a294";
+        return c.fillText(readings[i], middle, 98);
+      }
       if (readings) {
         c.fillStyle = "#1c1a17";
         c.fillRect(i * pixels + 4, 4, pixels - 8, 120);
@@ -118,13 +131,14 @@ export function buildLamps(d: Dimensions, theme: Theme): Lamps {
   };
 
   const cornersOf = (mesh: THREE.Mesh) => {
+    group.updateMatrix();
     const { position } = mesh.geometry.attributes;
-    return Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i).add(group.position));
+    return Array.from({ length: position.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(group.matrix));
   };
-  const frame: Lamps["frame"] = (camera, strength) =>
+  const frame: Lamps["frame"] = (camera, strength, ceiling = 1) =>
     kinds.forEach(({ plates }, kind) =>
       plates.forEach((plate) => {
-        const reach = Math.max(...cornersOf(plate).flatMap((corner) => [Math.abs(corner.project(camera).x), Math.abs(corner.y)]));
+        const reach = Math.max(...cornersOf(plate).flatMap((corner) => [Math.abs(corner.project(camera).x), Math.abs(corner.y), corner.y + 1 - ceiling]));
         plate.material.opacity = kind === using ? strength * Math.min(1, Math.max(0, (1 - reach) / EDGE)) : 0;
         plate.visible = plate.material.opacity > 0;
       }),

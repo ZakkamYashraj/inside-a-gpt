@@ -3,6 +3,7 @@
  * Every statement here is checked against that run in tests/tour.test.ts.
  */
 import type { Program } from "./scene/motion";
+import { CAPTIONS } from "./scene/show";
 
 export interface Stop {
   /** The step of the show where this stop comes to rest. */
@@ -10,6 +11,8 @@ export interface Stop {
   /** What the card says beside the 3D stage, and beside the 2D map. */
   deep: string;
   flat: string;
+  /** Over the picture, where the show's own words would run ahead of the tour. */
+  caption?: string;
 }
 
 const both = (until: string, words: string): Stop => ({ until, deep: words, flat: words });
@@ -30,7 +33,7 @@ export const STOPS: Stop[] = [
   both("Block 1, each on its own", "Each character adds what it found to its own numbers, then updates them on its own. Those two steps together make one block."),
   both("Block 5, where it looks", "The numbers pass through six blocks, and each one looks in its own way. Nobody programmed these patterns: the model learned them by practising on Shakespeare."),
   { until: "Block 6, where it looks", deep: ways("beam", "Beams"), flat: ways("square", "Squares") },
-  both("The bars", "Now every possible next character gets a chance, and the top one here, “s”, gets only 14.5%. This is a small model, so its writing often sounds like Shakespeare but makes no sense."),
+  { caption: CAPTIONS.bars, ...both("The bars", "Now every possible next character gets a chance, and the top one here, “s”, gets only 14.5%. This is a small model, so its writing often sounds like Shakespeare but makes no sense.") },
   both("The bars", "Pick a character, and the model reads the longer text and guesses again. Chatbots like ChatGPT also write by guessing what comes next, but they are vastly bigger and usually work with chunks of words."),
 ];
 

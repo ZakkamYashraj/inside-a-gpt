@@ -164,8 +164,9 @@ for it, and the button shows the download size first, runtime included.
 **Limits.** 3D input is capped at 64 characters for legibility and 2D at 256. The cap is a
 visible counter, because silent trimming would change the prediction.
 
-**Phones and reduced motion** get the 2D view by default: heatmap, block stepper, and bars,
-with the same Trace and the same tour. Anyone can switch. Core controls work by keyboard.
+**Reduced motion** gets the 2D view by default: heatmap, block stepper, and bars, with the same
+Trace and the same tour. Phones start in 3D like everyone else (see "Phones" in section 7). Anyone
+can switch. Core controls work by keyboard.
 
 ## 6. Art direction
 
@@ -301,7 +302,7 @@ hang in front of up to 2% of the beams. Phones were checked in emulation only.
 
 - **Tour:** eight stops over the show's own timeline, always on the saved run. It never starts by
   itself; its button states the reading time and is pointed out once after the automatic show.
-  Phones use the 2D view, with the card at the bottom. A test checks each fact it states.
+  It keeps the view that was chosen. A test checks each fact it states.
 - **Number keys** pick only while the show has the focus, and their labels on stage dim otherwise.
 - **Failures** (show or model not loading, a stalled download, no JavaScript) say what happened and
   offer another try.
@@ -314,6 +315,23 @@ hang in front of up to 2% of the beams. Phones were checked in emulation only.
 - **Checks:** Chromium, Firefox and Playwright's WebKit; an automated accessibility scan; 320 px and
   200% zoom; a 1.6 Mbit/s first visit showed words in 1.2 s and the saved run in 7.6 s on this
   computer. Real phones and real Safari are untested.
+
+**Phones (branch `phone-stage`, not published).** This replaces the rule that phones start in 2D.
+
+- **One screen that does not scroll:** a slim bar, the stage, one row of buttons, and the text box with
+  Run. Everything else is in a menu that slides up. On its side, the controls stand beside the stage.
+- **Framing:** rows of at most 10 characters (14 sideways), spaced to fill the height. The view stays
+  close to the last 6 to 8 characters and pulls back when a beam reaches further. Rows with no part
+  in a close view are dimmed, never one that a beam goes to.
+- **Beams** peak just above the row behind, or above the row they go to. A test follows every beam of
+  the saved run and all ten picks, in every block, at six screen sizes.
+- **Finale:** two rows of five on one scale, each at least 44 by 44 px to touch.
+- **Typing** before the download shows plain characters and no numbers, since there are none yet.
+  Only Run starts the download, and its button says how large it is.
+- **Battery:** at most 1.2 million pixels, and nothing is drawn while nothing moves, or while the
+  stage is out of sight. If 3D stays under about 20 frames a second at the lowest resolution, the
+  show goes on in 2D and says so.
+- The keyboard, the notch and Safari's toolbar have only been simulated.
 
 ## 8. Biggest risks
 

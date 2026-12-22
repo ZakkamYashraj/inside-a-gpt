@@ -8,8 +8,8 @@ export const ROW = { back: 2.3, up: 1.88, plinth: 0.78 };
 /** The selected character steps out beside its own place, with this much air on both sides. */
 export const STEP_OUT = { forward: 0.28, air: 0.38 };
 export const LONGEST_ROW = 24;
-/** On an upright phone the rows are short, so that the letters are large enough to read. */
-export const TALL_ROW = 10;
+/** On a phone the rows are short, so that the letters are large enough to read. */
+export const PHONE_ROW = { upright: 10, sideways: 14 };
 export const MOST_BEAMS = 8;
 /** Longer texts stay in 2D: the letters would be too small to read. */
 export const MOST_CHARACTERS = 64;
@@ -58,11 +58,33 @@ export interface Layout {
   rowOf: number[];
   /** The point under each character, on top of its plinth, when nobody has stepped out. */
   places: Point[];
-  /** Laid out for an upright phone, on a narrower stage. */
-  tall: boolean;
+  /** How far each row stands above the next, and how high the first one stands above the floor. */
+  up: number;
+  base: number;
+  /** Laid out for a phone, on a narrower stage. */
+  phone: boolean;
 }
 
-export function layOut(rows: number[], tall = false): Layout {
+/**
+ * How far apart a phone's rows stand: as far as the picture's height allows without making the
+ * letters smaller, so that beams pass between them. `shape` is the height of the picture over its width.
+ */
+export function phoneRise(rows: number[], shape: number): number {
+  const wide = Math.max(Math.max(...rows) * TILE.step, rows.at(-1)! * TILE.step + 2 * STEP_OUT.air + TILE.step) + 0.7;
+  const behind = rows.length - 1;
+  // Everything but the steps between rows: the first step, a character, the beams and the lamps.
+  const rest = PHONE_BASE + ROW.plinth + TILE.height + LAMPS_OVER.first + LAMPS_OVER.each * behind + 1.1;
+  const room = (wide * shape - rest) / Math.max(1, behind);
+  return Math.min(3.2, Math.max(ROW.up, Math.floor(room * 5) / 5));
+}
+/** How high a phone's lamps hang over the last row's heads: enough for the highest beam. */
+export const LAMPS_OVER = { first: 3.2, each: 0.2 };
+/** On a phone everyone stands on a step, which leaves room for numbers under the front row. */
+const PHONE_BASE = 1;
+
+export function layOut(rows: number[], across = LONGEST_ROW, up = ROW.up): Layout {
+  const phone = across < LONGEST_ROW;
+  const base = phone ? PHONE_BASE : 0;
   const widest = Math.max(...rows);
   const places: Point[] = [];
   const rowOf: number[] = [];
@@ -71,10 +93,10 @@ export function layOut(rows: number[], tall = false): Layout {
     for (let i = 0; i < count; i++) {
       rowOf.push(row);
       // Rows share a left margin, like lines of text.
-      places.push([(i - (widest - 1) / 2) * TILE.step, behind * ROW.up + ROW.plinth, -behind * ROW.back]);
+      places.push([(i - (widest - 1) / 2) * TILE.step, base + behind * up + ROW.plinth, -behind * ROW.back]);
     }
   });
-  return { rows, width: widest * TILE.step, rowOf, places, tall };
+  return { rows, width: widest * TILE.step, rowOf, places, up, base, phone };
 }
 
 /**
@@ -123,7 +145,7 @@ export interface Arc {
  * An arc to every character `from` may look at, in order. All of them rise above the rows
  * behind, and higher the farther they go, so they sit one inside another against the dark wall.
  */
-export function arcs(standing: Point[], from: number, { rowOf }: Layout): Arc[] {
+export function arcs(standing: Point[], from: number, { rowOf, up, phone }: Layout): Arc[] {
   const top = (p: Point): Point => [p[0], p[1] + TILE.height, p[2]];
   const source = top(standing[from]);
   const places = standing.slice(0, from).concat([standing[standing.length - 1]]); // itself: the empty place
@@ -145,9 +167,34 @@ export function arcs(standing: Point[], from: number, { rowOf }: Layout): Arc[] 
     const near = Math.abs(reach[i]) / 1.7;
     const steps = i < from ? rowOf[from] - rowOf[i] : 0;
     const bow = steps > 0 && near < 1 ? 1.5 * (1 - near) : 0;
+    if (phone) {
+      // As low as it can be: just above the row behind, or above the row it goes to if that is farther.
+      const over = Math.min(behind, Math.max(1, steps));
+      const slack = steps === behind ? Math.min(1.7, 0.7 + 0.09 * distance) : 0.45 + 0.03 * distance;
+      return { start, end, rise: riseTo(over * up + slack + SEEN_HIGHER * (over - steps / 2) * ROW.back, end[1] - start[1]), bow };
+    }
     const rise = (clear + 0.15 * distance) * (bow && steps === 1 ? 0.65 : 1);
     return { start, end, rise, bow };
   });
+}
+
+/** Seen from slightly above, what stands farther back looks higher by this share of the distance. */
+const SEEN_HIGHER = 0.14;
+
+/** The rise that takes an arc's highest point to `peak` above its start, when its end is `climb` above it. */
+function riseTo(peak: number, climb: number): number {
+  const highest = (rise: number) => {
+    let most = 0;
+    for (let t = 0.02; t < 1; t += 0.02) most = Math.max(most, climb * t + rise * (1 - Math.abs(2 * t - 1) ** ARC_POWER));
+    return most;
+  };
+  let [low, high] = [0, peak];
+  for (let i = 0; i < 24; i++) {
+    const middle = (low + high) / 2;
+    if (highest(middle) < peak) low = middle;
+    else high = middle;
+  }
+  return high;
 }
 
 /** A point on an arc's centre line. The beam shader repeats this. */

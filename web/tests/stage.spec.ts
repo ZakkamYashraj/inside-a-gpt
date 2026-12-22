@@ -388,7 +388,7 @@ test("brightening and one colour change the colour, not the values", async ({ pa
 });
 
 for (const [name, options] of [
-  ["a phone", { viewport: { width: 375, height: 740 }, hasTouch: true, isMobile: true }],
+  ["a phone with reduced motion", { viewport: { width: 375, height: 740 }, hasTouch: true, reducedMotion: "reduce" }],
   ["reduced motion", { reducedMotion: "reduce" }],
 ] as const) {
   test(`${name} starts in 2D and fetches the 3D code only when asked`, async ({ browser, baseURL }) => {
@@ -404,11 +404,12 @@ for (const [name, options] of [
     await expect(page.locator("#stage")).toBeHidden();
     expect(scripts).toEqual([]);
 
-    await page.getByRole("radio", { name: "3D view" }).check();
+    if (name !== "reduced motion") await page.click("#menu-open");
+    await page.getByRole("radio", { name: "3D view" }).check({ force: true });
     await ready(page);
     expect(scripts).toHaveLength(1);
     await expect(page.locator("#stage canvas")).toBeVisible();
-    if (name === "a phone") expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (name !== "reduced motion") expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     await context.close();
   });
 }

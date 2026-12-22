@@ -37,6 +37,7 @@ export function buildStrips(geometry: THREE.BufferGeometry, values: StripValues,
     lines,
   );
   geometry.setAttribute("line", new THREE.InstancedBufferAttribute(Float32Array.from(values.each, (_, i) => i), 1));
+  geometry.setAttribute("shade", new THREE.InstancedBufferAttribute(new Float32Array(lines).fill(1), 1));
   mesh.frustumCulled = false; // characters move
   setStrips(mesh, values);
   return mesh;

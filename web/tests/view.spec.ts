@@ -7,6 +7,15 @@ async function open(page: Page) {
   await page.goto("./");
   await expect(page.locator("#source")).toContainText(SAVED);
   await expect(page.locator("#load")).toBeEnabled();
+  if (await page.locator("#menu-open").isVisible()) {
+    // On a phone these are in the menu, which closes after each.
+    for (const name of ["2D view", "Block 1", "Head 1"]) {
+      await page.click("#menu-open");
+      await page.locator("#menu").evaluate((menu) => Promise.all(menu.getAnimations().map((a) => a.finished)));
+      await page.getByRole("radio", { name }).check({ force: true });
+    }
+    return;
+  }
   await page.getByRole("radio", { name: "2D view" }).check();
   await page.locator("summary").click();
   await choose(page, 0, 0);

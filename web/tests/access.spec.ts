@@ -41,6 +41,7 @@ for (const [width, height] of [[320, 640], [640, 400]])
     const context = await browser.newContext({ viewport: { width, height }, baseURL });
     const page = await context.newPage();
     await open(page, { stage: false });
+    // Both are narrow enough for the phone's one screen.
     const sideways = () =>
       page.evaluate(() =>
         document.documentElement.scrollWidth <= innerWidth
@@ -48,8 +49,10 @@ for (const [width, height] of [[320, 640], [640, 400]])
           : [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).slice(0, 5).map((e) => `${e.tagName} ${e.id} ${e.className}`),
       );
     expect(await sideways(), "as opened").toEqual([]);
-    await page.locator("summary").click();
-    await page.getByRole("radio", { name: "Block 1" }).check();
+    await page.click("#menu-open");
+    await page.locator("#menu").evaluate((menu) => Promise.all(menu.getAnimations().map((a) => a.finished)));
+    expect(await sideways(), "with the menu open").toEqual([]);
+    await page.getByRole("radio", { name: "Block 1" }).check({ force: true });
     expect(await sideways(), "at block 1").toEqual([]);
     await page.click("#tour-start");
     for (let i = 1; i < 8; i++) {

@@ -2,10 +2,10 @@
 import { isStored, removeOld, type Asset } from "./assets";
 import { ModelClient, WorkerError } from "./model";
 import { Player } from "./player";
-import { arrange, fitKeyboard, listenToMenu } from "./phone";
+import { arrange, fitKeyboard, listenToMenu, turn as turnPhone } from "./phone";
 import { fetchOk, loadSavedPick, loadSavedTrace } from "./saved";
 import { HEAD_COLOURS, tooFaint } from "./scene/colours";
-import { chooseBeams, MOST_CHARACTERS } from "./scene/layout";
+import { chooseBeams, LONGEST_ROW, MOST_CHARACTERS, PHONE_ROW, splitRows } from "./scene/layout";
 import { flight, joined, momentAt, MOST_READ, prepare, repeat, sceneTime, type Moment, type Prepared, type Program } from "./scene/motion";
 import { actCaption, FAINT, lengthOf, halfwayOf, shortPercent, vectorOf } from "./scene/show";
 import type { Stage } from "./scene/stage"; // only the type: the code is loaded when 3D is wanted
@@ -47,6 +47,7 @@ const brighten = $<HTMLInputElement>("brighten");
 const oneColour = $<HTMLInputElement>("one-colour");
 const fullButton = $<HTMLButtonElement>("full");
 const sentence = $("sentence");
+const menu = $<HTMLDialogElement>("menu");
 
 let tokenizer: CharTokenizer;
 let model: Asset & { sha256: string };
@@ -72,6 +73,9 @@ let theme: Theme;
 let stage: Stage | undefined;
 let stageLoading = false;
 let stageProblem = "";
+/** 3D ran too slowly on this phone, so the page went over to 2D. Not again once the visitor has chosen 3D. */
+let wentFlat = false;
+let insisted = false;
 let wants3D = false;
 let onScreen = false;
 /** The run whose characters are on stage. */
@@ -92,6 +96,10 @@ const wide = matchMedia("(min-width: 56rem)");
 const upright = matchMedia("(max-width: 47.99rem) and (orientation: portrait)");
 /** What the next use of the model downloads, in compressed bytes. */
 let missing = 0;
+/** On a phone: a text that has been typed but not read by the model. There are no values to show for it. */
+let draft: { chars: string[]; rows: number[] } | undefined;
+/** Where the numbers on the page come from. */
+let origin = "";
 /** Run was tapped, so the text plays as soon as it has been read. */
 let playNext = false;
 let client: ModelClient | undefined;
@@ -123,33 +131,33 @@ const is3D = () => $("main").dataset.view === "3d";
 const lead = () => now.lead;
 /** Someone has the text box of a phone, and so the keyboard is up. */
 const typing = () => phone.matches && document.activeElement === input;
+const across = () => (!phone.matches ? LONGEST_ROW : upright.matches ? PHONE_ROW.upright : PHONE_ROW.sideways);
 /** A run, laid out for this screen. */
-const staged = (trace: Trace) => prepare(trace, tokenizer.chars, upright.matches);
+const staged = (trace: Trace) => prepare(trace, tokenizer.chars, across());
 
 /** Wait for these fonts. One that cannot be fetched is done without: every one has a stand-in. */
 const fonts = (...wanted: string[]) => Promise.allSettled(wanted.map((font) => document.fonts.load(font)));
 
 // ---- A new text ----------------------------------------------------------------------------------
 
+/** A text as page elements, one for each character. */
+const tilesOf = (chars: string[]) =>
+  chars.flatMap((c) => {
+    const tile = element("span", visible(c), "ch");
+    return c === "\n" ? [tile, element("br")] : [tile];
+  });
+
 /** Put a run on the page, and say where its show starts. */
 function perform(program: Program, t: number, play: boolean, ms?: number): void {
   now = program.now;
   own = undefined;
   revealed = false;
+  draft = undefined;
   forget();
-  write(
-    "source",
-    now.trace.source === "saved"
-      ? "Saved run from the real model"
-      : `Live run in your browser${ms === undefined ? "" : ` (${ms.toFixed(0)} ms)`}`,
-  );
-  const tiles = () =>
-    now.chars.flatMap((c) => {
-      const tile = element("span", visible(c), "ch");
-      return c === "\n" ? [tile, element("br")] : [tile];
-    });
-  sentence.replaceChildren(...tiles());
-  $("cast").replaceChildren(...tiles());
+  origin = now.trace.source === "saved" ? "Saved run from the real model" : `Live run in your browser${ms === undefined ? "" : ` (${ms.toFixed(0)} ms)`}`;
+  write("source", origin);
+  sentence.replaceChildren(...tilesOf(now.chars));
+  $("cast").replaceChildren(...tilesOf(now.chars));
   showNext();
   choices();
   updateView();
@@ -197,6 +205,7 @@ function scaleTop({ block, head }: { block: number; head: number }): number {
 
 /** Everything on the page that depends on the time in the show or on what is selected. */
 function draw(): void {
+  if (draft) return drawDraft();
   const { program, playing } = player;
   // On the map nothing travels, so a block's picture is there at once.
   const beat = program.beats.find((b) => player.t <= b.end + 1e-9)!;
@@ -213,13 +222,62 @@ function draw(): void {
 
   showWords(at);
   showTour();
-  drawPanel($("panel"), moment.panel, playing);
   showButtons();
   showKeys();
-  showReadout(at);
+  showChip(at);
+  // On a phone these are in the menu, so they need no work while it is closed.
+  if (!phone.matches || !is3D() || menu.open) {
+    drawPanel($("panel"), moment.panel, playing);
+    showReadout(at);
+  }
   if (is3D()) drawStage(at);
   else drawFlat(at);
   if (!own && selected.col >= 0 && !outlined) selected = { row: selected.row, col: -1 };
+}
+
+/** Typed on a phone, and not read by the model yet: plain characters, and no value anywhere. */
+function drawDraft(): void {
+  const { chars, rows } = draft!;
+  write("act", "Your text");
+  write("source", "");
+  write("caption", loading ? "Loading the model, then your text plays" : "Tap Run to see how the model reads it");
+  write("chip", "");
+  write("play", "Play");
+  $("finish").hidden = $("choices").hidden = true;
+  $("sizes").replaceChildren();
+  if (!is3D()) {
+    $("flat").dataset.mode = "cast";
+    return placeNext(false);
+  }
+  if (!stage) return;
+  if (staging !== draft) {
+    stage.setText(chars, rows, across());
+    staging = draft;
+    cast = undefined;
+  }
+  fitWords();
+  stage.perform(
+    { set: { act: 1, change: 1 }, camera: { at: { turn: 0, lift: 0.12, frame: "whole" }, move: 1 }, strips: { each: chars.map(() => [0]), top: 1 }, lamps: 0, numbers: 0, quiet: true },
+    { block: 0, head: 0, from: chars.length - 1, to: chars.length - 1, outlined: false, allBeams: false, top: 1, oneColour: oneColour.checked },
+  );
+}
+/** The draft that is on stage. */
+let staging: typeof draft;
+
+/** Back from a draft to the run the page last showed. */
+function dropDraft(): void {
+  if (!draft) return;
+  draft = undefined;
+  write("source", origin);
+  $("cast").replaceChildren(...tilesOf(now.chars));
+  updateView();
+}
+
+/** On a phone the words lie over the picture, which has to know how much of it they cover. */
+function fitWords(): void {
+  if (!stage) return;
+  stage.headroom = phone.matches ? document.querySelector<HTMLElement>(".surtitle")!.offsetHeight : 0;
+  stage.typing = typing();
 }
 
 function showWords(at: typeof own): void {
@@ -229,7 +287,8 @@ function showWords(at: typeof own): void {
   const { block, head } = at ?? { block: 0, head: 0 };
   const weights = own && attentionRow(now.trace, block, head, selected.row);
   write("act", beat.scene === 0 ? "Start" : beat.scene === 7 ? "Next" : `Block ${beat.scene} of ${BLOCKS}`);
-  const caption = !weights ? words.caption : selected.row === lead() ? actCaption(weights) : `Your choice: head ${head + 1}, character ${selected.row + 1}`;
+  // The tour first says what the bars are, and only then that one can be picked.
+  const caption = tour && STOPS[tour.at].caption ? STOPS[tour.at].caption! : !weights ? words.caption : selected.row === lead() ? actCaption(weights) : `Your choice: head ${head + 1}, character ${selected.row + 1}`;
   // The map has no beams. An empty line would let the picture jump.
   write("caption", (is3D() ? caption : caption.replace("beam", "weight")) || "\u00a0");
   write("character", picking && !client && progress < 100 ? `Loading the model, so it can read your pick: ${progress}%` : weights ? describeCharacter(weights, selected.row, now.chars) : words.sentence);
@@ -303,6 +362,13 @@ function showButtons(): void {
 
 const canPick = () => moment.ready && !own && !picking && !finishing && now.chars.length < MOST_READ;
 
+/** On a phone the readout is in the menu, so a beam pointed at is also named on the stage. */
+function showChip(at: typeof own): void {
+  const { row, col } = selected;
+  const pointed = at && looking() && outlined && col <= row;
+  write("chip", pointed ? `${characterName(now.chars[row])} → ${characterName(now.chars[col])}: ${formatWeight(attentionRow(now.trace, at.block, at.head, row)[col])}` : "");
+}
+
 /** The exact weight between two characters, once there is one to read. */
 function showReadout(at: typeof own): void {
   const tiles = sentence.querySelectorAll<HTMLElement>(".ch");
@@ -310,9 +376,6 @@ function showReadout(at: typeof own): void {
   const readable = !!at && looking();
   $("readout").classList.toggle("nothing", !readable);
   fullButton.hidden = !readable;
-  // On a phone the readout is in the menu, so a beam pointed at is also named on the stage.
-  const pointed = readable && outlined && selected.col <= selected.row;
-  write("chip", pointed ? `${characterName(now.chars[selected.row])} → ${characterName(now.chars[selected.col])}: ${formatWeight(attentionRow(now.trace, at.block, at.head, selected.row)[selected.col])}` : "");
   if (!readable) {
     if (!$("cell").querySelector("p")) $("cell").replaceChildren(element("p", "Pause while a character is looking to read exact weights here."));
     return;
@@ -358,16 +421,16 @@ function drawStage(at: typeof own): void {
   if (cast !== now) {
     stage.setCast(now, program.before, program.picked);
     cast = now;
+    staging = undefined;
   }
   const { block, head } = at ?? { block: moment.block ?? 0, head: 0 };
-  stage.headroom = phone.matches ? document.querySelector<HTMLElement>(".surtitle")!.offsetHeight : 0;
-  stage.typing = typing();
+  fitWords();
   // While someone types there is only the cast: the text as it stands, before anyone looks.
   const scenery = stage.typing
     ? { ...momentAt(flight(now), flight(now).beats[1].end).scenery, lamps: 0, numbers: 0 }
     : !own
     ? moment.scenery
-    : { ...moment.scenery, beams: undefined, hairlines: false, readings: HEAD_COLOURS.map((_, h) => formatWeight(Math.max(...attentionRow(now.trace, block, h, selected.row)))) };
+    : { ...moment.scenery, beams: undefined, hairlines: false, ...(now.phone && { camera: { at: { ...moment.scenery.camera.at, frame: "whole" as const }, move: 1 } }), readings: HEAD_COLOURS.map((_, h) => formatWeight(Math.max(...attentionRow(now.trace, block, h, selected.row)))) };
   stage.perform(scenery, { block, head, from: selected.row, to: selected.col, outlined, allBeams, top: scaleTop({ block, head }), oneColour: oneColour.checked });
   placeOverlays();
 }
@@ -392,9 +455,9 @@ function placeOverlays(): void {
       const feet = stage!.feetOf(i);
       const before = lengthOf(halfwayOf(trace, block, i)).toFixed(1);
       // On an upright phone the two numbers go one above the other.
-      const after = () => `${now.tall ? "\n" : ""}→${lengthOf(vectorOf(trace, block + 1, i)).toFixed(1)}`;
+      const after = () => `${now.phone ? "\n" : ""}→${lengthOf(vectorOf(trace, block + 1, i)).toFixed(1)}`;
       const label = element("span", moment.sizes === "both" ? before + after() : before);
-      Object.assign(label.style, { left: `${feet.x}px`, top: `${feet.y}px`, fontSize: `${now.tall ? Math.min(12, feet.width / 3.4) : Math.min(15, feet.width / 6.4)}px` });
+      Object.assign(label.style, { left: `${feet.x}px`, top: `${feet.y}px`, fontSize: `${now.phone ? Math.min(12, feet.width / 3.4) : Math.min(15, feet.width / 6.4)}px` });
       return label;
     }),
   );
@@ -402,7 +465,7 @@ function placeOverlays(): void {
 
 /** Show the view that was asked for, if this text and this browser allow it. */
 function updateView(): void {
-  const { length } = now.chars;
+  const { length } = draft?.chars ?? now.chars;
   const long = length > MOST_CHARACTERS;
   const next = wants3D && !long && !stageProblem ? "3d" : "2d";
   $("main").dataset.view = next;
@@ -418,7 +481,9 @@ function updateView(): void {
         ? `Past ${MOST_CHARACTERS} characters the show goes on in 2D. Nothing was cut.`
         : wants3D && length >= NEARLY_FULL
           ? `${left ? `${left} place${left === 1 ? "" : "s"} left` : "No places left"} on the 3D stage, then the show goes on in 2D.`
-          : ""),
+          : wentFlat && !wants3D
+            ? "3D was slow on this device, so this is the 2D view. The menu can bring 3D back."
+            : ""),
   );
   document.querySelector(".starters")!.classList.toggle("trouble", !!stageProblem);
   placeDetails();
@@ -455,6 +520,13 @@ async function loadStage(): Promise<void> {
       onSelect: (from) => explore({ row: from }),
       onHead: (head) => explore({ head }),
       onMove: placeOverlays,
+      onSlow: () => {
+        if (insisted || !player.playing) return;
+        wentFlat = true;
+        wants3D = false;
+        updateView();
+        draw();
+      },
       onLost: () => fail("The 3D stage stopped working, so this is the 2D view. Reload the page to try 3D again."),
     });
   } catch {
@@ -551,7 +623,6 @@ function startTour(): void {
   firstShow = false;
   $("tour-start").classList.remove("beckon");
   tour ??= { at: 0, was: now.trace === saved ? undefined : now, wants3D, scroll: scrollY };
-  if (phone.matches) wants3D = false;
   document.body.classList.add("touring");
   // The tour has a layout of its own, so the heights kept for the show are given up.
   letGo();
@@ -559,10 +630,11 @@ function startTour(): void {
   perform(flight(staged(saved)), 0, false);
   stage?.resetView();
   if (is3D()) stage?.rehearse();
-  document.querySelector(".stage-frame")!.scrollIntoView({ block: "start", behavior: "instant" });
+  if (!phone.matches) document.querySelector(".stage-frame")!.scrollIntoView({ block: "start", behavior: "instant" });
   showStop(0);
   // Shown only now, so that the first words are read once, when the card takes the focus.
   $("tour").hidden = false;
+  fitCard();
   $("tour").focus({ preventScroll: true });
 }
 
@@ -579,6 +651,20 @@ function showStop(i: number): void {
   });
   // A button that has just gone out of use must not take the keyboard's place with it.
   if (i === 0 && onBack) $("tour-next").focus();
+}
+
+/** On a phone the card is as tall as its longest words need, so that the stage keeps one size all along. */
+function fitCard(): void {
+  const text = $("tour-text");
+  text.style.minHeight = "";
+  if (!tour || !phone.matches) return;
+  let most = 0;
+  for (const stop of STOPS) {
+    text.textContent = is3D() ? stop.deep : stop.flat;
+    most = Math.max(most, text.offsetHeight);
+  }
+  text.style.minHeight = `${most}px`;
+  showTour();
 }
 
 /** The card's own words, which follow the view. */
@@ -605,7 +691,7 @@ function endTour(restore = true): void {
     updateView();
     return draw();
   }
-  const program = flight(was ?? staged(saved));
+  const program = flight(was?.across === across() ? was : staged(was?.trace ?? saved));
   perform(program, program.length, false);
 }
 
@@ -630,6 +716,7 @@ function beckon(): void {
 /** Stop following the show, and look at what was asked for instead. */
 function explore({ block, head, row, col }: { block?: number; head?: number; row?: number; col?: number }): void {
   interrupt();
+  dropDraft();
   firstShow = false;
   // A head is chosen from the show's controls; a character or a beam from the picture being looked at.
   endTour(row === undefined && col === undefined);
@@ -666,6 +753,7 @@ function stepBeam(by: number): void {
 
 /** Go back to following the show. */
 function follow(act: () => void): void {
+  dropDraft();
   own = undefined;
   forget();
   act();
@@ -811,17 +899,32 @@ function fit(): void {
   fitKeyboard(typing());
   if (!moment) return;
   if (typing() && player.playing) player.pause();
-  else draw();
+  else reshape();
+  if (typing()) draw();
 }
 
-/** A phone has a layout of its own, and an upright one a stage of its own. */
+/** A phone has a layout of its own, and a stage of its own for each way it is held. */
 function reshape(): void {
-  arrange(phone.matches);
+  // A keyboard can make the window wider than it is tall. That is looked at again when it has gone.
+  if (typing()) return;
+  const root = document.documentElement.classList;
+  if (root.contains("phone") !== phone.matches) arrange(phone.matches);
+  else turnPhone(phone.matches);
   letGo();
-  if (now && now.tall !== upright.matches) {
-    const { t, playing } = player;
-    perform(flight(staged(now.trace)), t, playing);
-  } else if (moment) draw();
+  fitCard();
+  if (!now) return;
+  placeDetails();
+  if (draft) draft = { ...draft, rows: splitRows(draft.chars, across()) };
+  if (now.across === across()) return draw();
+  const { t, playing, program } = player;
+  const kept = draft;
+  const next = flight(staged(now.trace));
+  perform(next, program.kind === "flight" ? t : next.length, playing && program.kind === "flight");
+  if (kept) {
+    draft = kept;
+    updateView();
+    draw();
+  } else if (tour) showStop(tour.at);
 }
 
 function listen(): void {
@@ -829,6 +932,7 @@ function listen(): void {
   listenToMenu();
   phone.addEventListener("change", reshape);
   upright.addEventListener("change", reshape);
+  $("menu-open").addEventListener("click", draw);
   input.addEventListener("focus", fit);
   input.addEventListener("blur", fit);
   window.visualViewport?.addEventListener("resize", fit);
@@ -1091,9 +1195,9 @@ async function refresh(): Promise<void> {
   if (input.value !== text) await refresh();
 }
 
-/** Beside Run: what tapping it downloads, or how far the download has got. */
+/** On Run: what tapping it downloads, or how far the download has got. */
 function showCost(done?: number): void {
-  write("cost", done !== undefined ? `Loading ${done}%` : missing ? `${Math.round(missing / 1e6)} MB download` : "");
+  write("run", done !== undefined ? `Loading ${done}%` : missing ? `Run (${Math.round(missing / 1e6)} MB)` : "Run");
   document.querySelector(".entry")!.classList.toggle("loading", done !== undefined);
 }
 
@@ -1106,12 +1210,29 @@ function playText(): void {
   void refresh();
 }
 
-/** The text changed. A phone does not start a download for that: it waits for Run. */
+/**
+ * The text changed. Without the model, a phone shows it as plain characters. It never starts a
+ * download for that: it waits for Run.
+ */
 function typed(): void {
-  if (!phone.matches || client || loading || !missing) return void refresh();
+  if (!phone.matches || client) return void refresh();
+  const text = input.value;
+  const encoded = tokenizer.encode(text, MOST_READ);
+  if (!text || text === now.trace.text) {
+    dropDraft();
+    draw();
+  } else if (encoded.ok) {
+    interrupt();
+    firstShow = false;
+    const chars = Array.from(text);
+    draft = { chars, rows: splitRows(chars, across()) };
+    $("cast").replaceChildren(...tilesOf(chars));
+    updateView();
+    draw();
+  }
+  if (loading || !missing) return void refresh();
   countCharacters();
-  const encoded = tokenizer.encode(input.value, MOST_READ);
-  write("problem", encoded.ok || input.value === "" ? "" : encoded.message);
+  write("problem", encoded.ok || !text ? "" : encoded.message);
 }
 
 /** Say on the button whether pressing it downloads anything. */
@@ -1164,12 +1285,12 @@ async function start(): Promise<void> {
   player = new Player({
     draw,
     ended,
-    watched: () => onScreen && !document.hidden && (!is3D() || !!stage),
+    watched: () => onScreen && !document.hidden && !menu.open && (!is3D() || !!stage),
     calm: () => still.matches,
   });
   const numbers = Array.from({ length: BLOCKS }, (_, i) => String(i + 1));
   chooser("view", ["2D view", "3D view"], ["2D", "3D"], (i) => {
-    wants3D = i === 1;
+    wants3D = insisted = i === 1;
     updateView();
     draw();
   });
@@ -1177,7 +1298,7 @@ async function start(): Promise<void> {
   chooser("head", numbers.map((n) => `Head ${n}`), numbers, (head) => explore({ head }));
   listen();
   arrange(phone.matches);
-  wants3D = !still.matches && !phone.matches;
+  wants3D = !still.matches;
   await describeDownload();
 
   input.placeholder = saved.text;

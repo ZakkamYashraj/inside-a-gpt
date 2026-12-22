@@ -41,6 +41,7 @@ test("eight stops, each at rest where it should be, with the picture above the c
     times.push(await time(page));
     expect(await clear(page, [".surtitle", ".picture"]), `stop ${i}`).toEqual([]);
     await expect(page.locator("#tour-next")).toHaveText(i === STOPS ? "Finish" : "Next");
+    if (i >= 7) await expect(page.locator("#caption")).toHaveText(i === 7 ? "How likely is each next character?" : "Pick what comes next");
     if (i < STOPS) await page.click("#tour-next");
   }
   expect(times).toEqual([1.8, 3.2, 4.6, 7.4, 18, 20.7, 24.8, 24.8]);
@@ -118,15 +119,20 @@ test("with reduced motion each stop is a still picture, in 2D or 3D", async ({ b
 });
 
 for (const [width, height] of [[390, 844], [375, 667]])
-  test(`on a ${width} by ${height} phone each stop shows what its card is about`, async ({ browser, baseURL }) => {
+  test(`in 2D on a ${width} by ${height} phone each stop shows what its card is about`, async ({ browser, baseURL }) => {
     const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, baseURL });
     const page = await context.newPage();
     await open(page, { stage: false });
+    // The tour keeps the view that was chosen.
+    await page.click("#menu-open");
+    await page.locator("#menu").evaluate((menu) => Promise.all(menu.getAnimations().map((a) => a.finished)));
+    await page.getByRole("radio", { name: "2D view" }).check({ force: true });
     await startButton(page).click();
-    const about = [["#cast"], ["#cast", "#panel .strip"], ["#map"], ["#map"], ["#map"], ["#map"], ["#flat #next li"], ["#flat #next li"]];
+    const about = [["#cast"], ["#cast"], ["#map"], ["#map"], ["#map"], ["#map"], ["#flat #next li"], ["#flat #next li"]];
     for (const [i, parts] of about.entries()) {
       await resting(page);
       expect(await clear(page, [".surtitle", ...parts]), `stop ${i + 1}`).toEqual([]);
+      if (i === 6) await expect(page.locator("#caption")).toHaveText("How likely is each next character?");
       expect(await page.evaluate(() => document.getElementById("tour")!.scrollHeight - document.getElementById("tour")!.clientHeight)).toBe(0);
       if (i < STOPS - 1) await page.click("#tour-next");
     }

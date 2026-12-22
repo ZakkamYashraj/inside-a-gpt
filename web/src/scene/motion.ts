@@ -4,7 +4,7 @@ import { describeCharacter, thing } from "../view/character";
 import { formatWeight } from "../view/format";
 import type { PanelState } from "../view/panel";
 import { describeHead } from "../view/pattern";
-import { extendRows, LONGEST_ROW, splitRows, TALL_ROW } from "./layout";
+import { extendRows, LONGEST_ROW, splitRows } from "./layout";
 import type { Act } from "./set";
 import { actCaption, averages, CAPTIONS, chooseHead, FAINT, finaleBars, halfwayOf, headNote, leadOf, lengthOf, mostOf, shortPercent, STRIP, stripTop, vectorOf } from "./show";
 import type { Scenery, Seat } from "./stage";
@@ -91,9 +91,9 @@ export function sceneTime({ beats }: Program, scene: number): number {
 
 /**
  * Everything the show draws from one Trace, worked out once. `vocabulary` is the model's characters,
- * by id. `tall` lays it out for an upright phone. `rows` keeps the line breaks of the run before.
+ * by id. `across` is the longest row, which is shorter on a phone. `rows` keeps the line breaks of the run before.
  */
-export function prepare(trace: Trace, vocabulary: string[], tall = false, rows = splitRows(Array.from(trace.text), tall ? TALL_ROW : LONGEST_ROW)) {
+export function prepare(trace: Trace, vocabulary: string[], across = LONGEST_ROW, rows = splitRows(Array.from(trace.text), across)) {
   const lead = leadOf(trace);
   const chars = Array.from(trace.text);
   const steps = Array.from({ length: trace.outputs.residuals.shape[0] }, (_, step) => {
@@ -117,8 +117,6 @@ export function prepare(trace: Trace, vocabulary: string[], tall = false, rows =
       habit: describeHead(attentionMatrix(trace, block, head), chars),
       readings: strongest.map(formatWeight),
       beams: mostOf(weights),
-      // The beams an upright phone pulls back to keep in the picture.
-      reaches: mostOf(weights).filter((to, i) => i === 0 || weights[to] >= 0.1),
       hairlines: strongest[head] < FAINT,
       strongest: strongest[head],
       each: halfway.map((v) => averages(v, STRIP.each)),
@@ -127,12 +125,12 @@ export function prepare(trace: Trace, vocabulary: string[], tall = false, rows =
     };
   });
   const bars = finaleBars(trace);
-  return { trace, vocabulary, tall, chars, lead, rows, steps, blocks, bars: { ...bars, chars: bars.best.map(({ id }) => vocabulary[id]) } };
+  return { trace, vocabulary, across, phone: across < LONGEST_ROW, chars, lead, rows, steps, blocks, bars: { ...bars, chars: bars.best.map(({ id }) => vocabulary[id]) } };
 }
 export type Prepared = ReturnType<typeof prepare>;
 
 /** The same show with one more character. Nobody changes rows. */
-export const joined = (trace: Trace, before: Prepared): Prepared => prepare(trace, before.vocabulary, before.tall, extendRows(before.rows, before.tall ? TALL_ROW : LONGEST_ROW));
+export const joined = (trace: Trace, before: Prepared): Prepared => prepare(trace, before.vocabulary, before.across, extendRows(before.rows, before.across));
 
 // ---- One moment --------------------------------------------------------------------------------
 
@@ -209,9 +207,10 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
     reached: step,
   });
   const home: Act = "finale";
-  // An upright phone stays close to the last few characters, and pulls back only as far as a beam reaches.
-  const { tall } = now;
-  const close = (seat: Seat, reach?: number[]): Seat => ({ ...seat, frame: "lead", reach });
+  // A phone stays close to the last few characters, and pulls back when a beam reaches further.
+  // It sits low, because from high up the rows would hide more of the beams.
+  const { phone } = now;
+  const close = (seat: Seat, reach?: number[]): Seat => ({ ...seat, lift: Math.min(seat.lift, 0.16), frame: "lead", reach });
   const scenery = (changes: Partial<Scenery> = {}): Scenery => ({
     set: { act: first ? 1 : home, change: 1 },
     camera: { at: FRONT, move: 1 },
@@ -258,7 +257,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
         scenery: scenery({
           strips: { each: each.map(raise), top },
           ...(first
-            ? { camera: { was: FRONT, at: tall ? close(FRONT) : { ...FRONT, frame: "rows" }, move: ease(u, 0, 0.5) } }
+            ? { camera: { was: FRONT, at: phone ? close(FRONT) : { ...FRONT, frame: "rows" }, move: ease(u, 0, 0.5) } }
             : {
                 camera: { was: FINALE, at: FRONT, move: ease(u, 0, 0.35) },
                 sunk: 1 - ease(u, 0, 0.3),
@@ -276,17 +275,17 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
     case "update": {
       const { head, readings, beams, hairlines, ...block } = blocks[b];
       const [entry, after] = [steps[b], steps[b + 1]];
-      const seat = tall ? close(SEATS[b], blocks[b].reaches) : SEATS[b];
-      const closeUp = (b === 0 || tall) && !fixed;
+      const seat = phone ? close(SEATS[b], blocks[b].beams) : SEATS[b];
+      const closeUp = (b === 0 || phone) && !fixed;
       const lamps = { readings, beams };
       const marks = [`Small strips: full bar = ${small(entry.top)}.`];
 
       if (beat.part === "block") {
         const change = CHANGE[b];
-        const came: Seat = tall ? close(SEATS[Math.max(0, b - 1)]) : b === 0 ? { ...FRONT, frame: "rows" } : b === 1 ? { ...FRONT, frame: "lead" } : SEATS[b - 1];
+        const came: Seat = phone ? close(SEATS[Math.max(0, b - 1)]) : b === 0 ? { ...FRONT, frame: "rows" } : b === 1 ? { ...FRONT, frame: "lead" } : SEATS[b - 1];
         const moved = ease(u, 0, change);
         // The view pulls back as the beams grow.
-        const pulled = tall ? ease(u, change, change + 0.5) : moved;
+        const pulled = phone ? ease(u, change, change + 0.5) : moved;
         const started = u >= change;
         const reach = settle(u, change, change + (b === 0 ? 0.6 : b === 5 ? 0.4 : 0.5));
         const arrived = reach === 1;
@@ -372,7 +371,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
         stageNotes: [`${near && b === 0 ? "Under each character: its own overall size. " : ""}Small strips: full bar = ${small(after.top)}.`],
         scenery: scenery({
           set: { act: (b + 1) as Act, change: 1 },
-          camera: closeUp ? { was: seat, at: tall ? close(SEATS[b]) : { ...seat, frame: "lead" }, move: ease(u, 0, 0.4) } : { at: seat, move: 1 },
+          camera: closeUp ? { was: seat, at: phone ? close(SEATS[b]) : { ...seat, frame: "lead" }, move: ease(u, 0, 0.4) } : { at: seat, move: 1 },
           strips: { each: block.each.map((v, i) => mix(v, after.each[i], updated)), top: after.top, before: block.each },
           readings,
         }),
@@ -454,7 +453,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
         notes: [ready ? "Each bar is the chance the model gives each character." : "The bars grow to their values.", ...(program.kind === "quick" ? ["All six blocks ran for this character too."] : [])],
         scenery: scenery({
           ...(first && { set: { was: 6, act: home, change: ease(u, 0, change) } }),
-          camera: quick ? { at: FINALE, move: 1 } : { was: !first ? FRONT : tall ? close(SEATS[5]) : SEATS[5], at: FINALE, move: ease(u, 0, change) },
+          camera: quick ? { at: FINALE, move: 1 } : { was: !first ? FRONT : phone ? close(SEATS[5]) : SEATS[5], at: FINALE, move: ease(u, 0, change) },
           sunk: quick ? 1 : ease(u, 0, change),
           strips: { each: steps[6].each, top: steps[6].top },
           lamps: quick ? 0 : 1 - ease(u, 0, change),

@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Theme } from "../theme";
 import { BACKDROP } from "./colours";
-import { ROW, type Layout } from "./layout";
+import { LAMPS_OVER, ROW, TILE, type Layout } from "./layout";
 
 /** Which set is on stage: one per block, and one for the bars. Sets are layout, not data. */
 export type Act = 1 | 2 | 3 | 4 | 5 | 6 | "finale";
@@ -39,17 +39,26 @@ export interface Dimensions {
   /** Bottom of the top curtain. */
   top: number;
   rig: { y: number; z: number };
-  tall: boolean;
+  /** From the layout. */
+  up: number;
+  base: number;
+  phone: boolean;
 }
 
 export function dimensions(layout: Layout, act: Act): Dimensions {
   // Room for scenery beside the characters, and for bars behind them.
-  const half = Math.max(layout.width, layout.tall ? 9 : 14) / 2 + 2.2;
+  const { up, base, phone } = layout;
+  const half = Math.max(layout.width, phone ? 9 : 14) / 2 + 2.2;
   const behind = layout.rows.length - 1;
-  // A narrow stage is not as high by itself, so it is raised to keep the lamps above the beams.
-  const top = behind * ROW.up + ROW.plinth + 2.6 + half * 0.54 + (layout.tall ? 2 : 0);
+  const common = { half, front: 2.7, back: -behind * ROW.back - (act === "finale" ? 5 : 3), up, base, phone };
+  if (phone) {
+    // The lamps hang just over the highest beam, and the top curtain is out of the picture.
+    const y = base + behind * up + ROW.plinth + TILE.height + LAMPS_OVER.first + LAMPS_OVER.each * behind;
+    return { ...common, top: y + 3, rig: { y, z: -0.6 } };
+  }
+  const top = behind * up + ROW.plinth + 2.6 + half * 0.54;
   // The rig hangs over the beams, so it stays below the top curtain from every seat.
-  return { half, front: 2.7, back: -behind * ROW.back - (act === "finale" ? 5 : 3), top, rig: { y: top - 1.05, z: -0.6 }, tall: layout.tall };
+  return { ...common, top, rig: { y: top - 1.05, z: -0.6 } };
 }
 
 /** Planks. Warm where they are lit at the front edge, near-black where beams pass over. */
@@ -129,17 +138,27 @@ export function platforms(layout: Layout, d: Dimensions): THREE.Object3D {
   const [solid, edge] = [DARK, "#2b2219"].map((color) => new THREE.MeshBasicMaterial({ color }));
   const width = layout.width + 2.4;
   for (let step = 1; step < layout.rows.length; step++) {
-    const y = step * ROW.up;
+    const y = d.base + step * d.up;
     const front = -step * ROW.back + PLATFORM_FRONT;
     const depth = front - d.back;
     group.add(
       new THREE.Group().add(
-        new THREE.Mesh(box(width, ROW.up, depth, 0, y - ROW.up / 2, front - depth / 2), solid),
+        new THREE.Mesh(box(width, d.up, depth, 0, y - d.up / 2, front - depth / 2), solid),
         new THREE.Mesh(box(width, 0.06, 0.05, 0, y - 0.03, front + 0.01), edge),
       ),
     );
   }
   return group;
+}
+
+/** On a phone: the step everyone stands on. Numbers are written over its front, so that is plain. */
+export function podium(d: Dimensions): THREE.Object3D {
+  const width = d.half * 2 + 40;
+  const depth = PLATFORM_FRONT - d.back;
+  return new THREE.Group().add(
+    new THREE.Mesh(box(width, d.base, depth, 0, d.base / 2, PLATFORM_FRONT - depth / 2), new THREE.MeshBasicMaterial({ color: DARK })),
+    new THREE.Mesh(box(width, 0.06, 0.05, 0, d.base - 0.03, PLATFORM_FRONT + 0.01), new THREE.MeshBasicMaterial({ color: "#2b2219" })),
+  );
 }
 
 /** Back and side walls of a black box: painted brick that only just shows. */

@@ -21,7 +21,8 @@ runs in your browser, and every number on screen comes from a real run of it.
 
 It opens on a saved run from the real model, so there is something to see at once (about 1.2 MB).
 The model itself, about 24 MB compressed, downloads only when you ask for it, and the browser
-keeps it for next time. Phones and devices set to reduce motion start in 2D.
+keeps it for next time. Phones get the same 3D stage, framed for a tall screen. Devices set to reduce
+motion start in 2D.
 
 ## How it works
 

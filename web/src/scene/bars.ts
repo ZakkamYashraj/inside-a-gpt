@@ -36,7 +36,7 @@ export interface Bars {
 
 /** `crowd` is the ten characters, in the given size, standing on the full bars. It rides up on them. `kept` rows of text stay in front. `aspect` is the picture's width over its height. */
 export function buildBars(run: ReturnType<typeof finaleBars>, kept: number, aspect: number, d: Dimensions, theme: Theme, crowd: (tops: Point[], size: number) => THREE.Object3D): Bars {
-  if (d.tall) return tallBars(run, kept, aspect, theme, crowd);
+  if (d.phone) return phoneBars(run, kept, aspect, d, theme, crowd);
   const { best, rest, others, axis } = run;
   const group = new THREE.Group();
   const standing = new THREE.Group();
@@ -176,30 +176,31 @@ export function buildBars(run: ReturnType<typeof finaleBars>, kept: number, aspe
   return { group, keys, set, tops, heights, size, full, boxes, frame: [[left - 1.4, 0, z], [right + 0.8, floor + ROOM, z]] };
 }
 
-/** Choices to a row on an upright phone. */
+/** Choices to a row on a phone. */
 const ACROSS = 5;
 
 /**
- * The same bars on an upright phone, where ten in a line would be too narrow to touch: one to five
+ * The same bars on a phone, where ten in a line would be too narrow to touch: one to five
  * above, six to ten below, on one shared scale. "Everything else" stands beside the upper five.
  */
-function tallBars({ best, rest, others, axis }: ReturnType<typeof finaleBars>, kept: number, aspect: number, theme: Theme, crowd: (tops: Point[], size: number) => THREE.Object3D): Bars {
+function phoneBars({ best, rest, others, axis }: ReturnType<typeof finaleBars>, kept: number, aspect: number, d: Dimensions, theme: Theme, crowd: (tops: Point[], size: number) => THREE.Object3D): Bars {
   const group = new THREE.Group();
   const written = new THREE.Group();
   const shaded: THREE.MeshBasicMaterial[] = [];
   group.add(written);
   const all = [...best.map((b) => b.p), rest];
-  const step = 1.9;
+  // A picture wider than it is tall has them further apart, for the finger.
+  const step = Math.min(3, Math.max(1.9, 1.75 * aspect));
   const size = 1.15;
-  const [WIDTH, REST_WIDTH] = [0.84 * step, 0.5 * step];
-  const LABEL = { width: 0.98 * step, height: 0.72 };
+  const [WIDTH, REST_WIDTH] = [0.84 * step, 0.95];
+  const LABEL = { width: 1.86, height: 0.72 };
   /** The height of the whole axis, the same for both rows: as tall as the shape of the picture allows. */
-  const full = Math.min(6.4, Math.max(3.4, 10 / aspect - 8.5));
+  const full = Math.min(9, Math.max(3, 10 / aspect - 8.5));
   const heights = all.map((p) => (p / axis) * full);
   const z = -(kept - 1) * ROW.back - 1.9;
   const column = (i: number) => (i === best.length ? ACROSS : i % ACROSS);
   const x = (i: number) => (column(i) - ACROSS / 2) * step + (i === best.length ? 0.15 : 0);
-  const low = (kept - 1) * ROW.up + ROW.plinth + TILE.height + LABEL.height + 0.15;
+  const low = d.base + (kept - 1) * d.up + ROW.plinth + TILE.height + LABEL.height + 0.15;
   const tallest = Math.max(...heights.slice(ACROSS, best.length));
   const high = low + tallest + TILE.height * size + LABEL.height + 0.35;
   const floors = all.map((_, i) => (i >= ACROSS && i < best.length ? low : high));
@@ -210,17 +211,6 @@ function tallBars({ best, rest, others, axis }: ReturnType<typeof finaleBars>, k
   plain(box(right - left + 0.4, low, 1.1, middle, low / 2, z), "#100f0d");
   plain(box(right - left + 0.4, LABEL.height + 0.14, 1.1, middle, high - (LABEL.height + 0.14) / 2, z), "#100f0d");
   for (const floor of [low, high]) plain(box(right - left + 0.4, 0.07, 0.06, middle, floor - 0.035, z + 0.56), "#7d5c38");
-
-  const gap = axis > 0.5 ? 25 : axis > 0.2 ? 10 : 5;
-  const end = Math.round(axis * 100);
-  const marks = Array.from({ length: Math.floor(end / gap) }, (_, i) => (i + 1) * gap);
-  const lines = [low, high].flatMap((floor) =>
-    marks
-      .map((v) => ({ y: floor + (v / end) * full, text: `${v}%` }))
-      // The lower row's lines stop under the upper row's platform.
-      .filter(({ y }) => floor === high || y < high - LABEL.height - 0.4),
-  );
-  if (lines.length) plain(mergeGeometries(lines.map(({ y }) => box(right - left, 0.03, 0.02, middle, y, z - 0.6))), "#4d463b");
 
   /** One mesh for each row, so that each grows from its own floor. */
   const rising = [low, high].map((floor) => {

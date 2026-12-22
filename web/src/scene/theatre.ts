@@ -3,7 +3,7 @@ import * as THREE from "three";
 import type { Theme } from "../theme";
 import type { Layout } from "./layout";
 import {
-  arches, colonnade, curtains, dimensions, floor, frontEdge, gauze, ladder, LINEN, platforms, revolve, ropes, scaffold, walls, workingLight,
+  arches, colonnade, curtains, dimensions, floor, frontEdge, gauze, ladder, LINEN, platforms, podium, revolve, ropes, scaffold, walls, workingLight,
   type Act, type Dimensions,
 } from "./set";
 
@@ -103,6 +103,7 @@ export class Theatre {
       ...(act === 5
         ? [this.ground("revolve", () => revolve(size))]
         : [this.ground(`floor ${deep}`, () => floor(size)), this.ground("edge", () => frontEdge(size))]),
+      ...(size.base ? [this.ground(`podium ${deep}`, () => podium(size))] : []),
       this.ground(`platforms ${deep}`, () => platforms(this.layout, size)),
       this.ground(act === 1 ? "brick" : `walls ${deep}`, () => walls(size, act === 1)),
     ];
