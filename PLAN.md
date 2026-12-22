@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-**Milestones 1, 2 and 3 are complete** (2026-12-22). Milestone 4 is built and tested locally, and is waiting for review; the live site still shows milestone 3. The model source is `../Mini-GPT`, read-only.
+**Milestones 1, 2, 3 and 4 are complete** (2026-12-22). The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 
@@ -292,7 +292,8 @@ blocks at 0.4 each, bars 1.4.
 - **Brighten**, in 3D, scales to the selected character's strongest beam, and is offered when that
   is under 0.25. Rows keep their line breaks when a character joins.
 
-**Milestone 4 results (local, not yet published).** The whole show is a function of the Trace and
+**Milestone 4 results.** The six-block show is live and passes the browser tests there; the float32
+check runs locally only. The whole show is a function of the Trace and
 the time, so playing, stepping and skipping cannot disagree. Browser tests check that:
 
 - at every step, strips, beams and bars equal the Trace, and 3D and 2D say the same;
@@ -300,10 +301,13 @@ the time, so playing, stepping and skipping cannot disagree. Browser tests check
   characters and words fit, at 1440, 1024 and 780 px;
 - 50 picks and 5 replays leave nothing behind on the graphics chip, and memory stays level
   (8 to 9 MB of JavaScript heap);
+- the page stays where it was scrolled to, and the stage keeps its size, through a flight, a pick
+  and a finished word, at five window sizes;
+- at the bars, the ten choices are the largest thing on screen;
 - picks, "Finish this word", reduced motion, and the limits at 64 and 256 characters work.
 
 A real-time flight took 24.8 s with a median frame of 6.9 ms on the development machine (144 Hz).
-99% of frames took under 8 ms; the slowest took about 60 ms. From the highest seats a lamp can
+99% of frames took under 8 ms; the slowest took about 60 ms locally and 83 ms on the live site. From the highest seats a lamp can
 hang in front of up to 2% of the beams. Phones were checked in emulation only.
 
 ## 9. Biggest risks
