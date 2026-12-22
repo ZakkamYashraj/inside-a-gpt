@@ -7,6 +7,8 @@ async function open(page: Page) {
   await page.goto("./");
   await expect(page.locator("#source")).toContainText(SAVED);
   await expect(page.locator("#load")).toBeEnabled();
+  await page.getByRole("radio", { name: "2D view" }).check();
+  await choose(page, 0, 0);
 }
 
 /** The Trace's own numbers, straight from the page's data. */
@@ -57,7 +59,7 @@ async function expectCell(page: Page, block: number, head: number, row: number, 
     await expect(page.locator("#readout .weight")).toHaveText("Blocked");
   } else {
     const value = await weight(page, block, head, row, col);
-    const rounded = value === 0 ? "0" : value < 0.0005 ? "<0.001" : value.toFixed(3);
+    const rounded = value === 0 ? "0" : value < 0.0005 ? "<0.001" : value < 1 && value >= 0.9995 ? ">0.999" : value.toFixed(3);
     await expect(page.locator("#readout .weight")).toHaveText(rounded);
     // The full value on request is exactly the Trace's.
     // dispatchEvent, so that keyboard focus stays on the map.

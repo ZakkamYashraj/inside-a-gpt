@@ -18,14 +18,16 @@ export function exactWeight(weight: number): string {
   return String(Number(weight.toPrecision(9)));
 }
 
-/** Three decimals, never writing a weight that is not zero as if it were. */
+/** Three decimals, never writing a weight as 0 or 1 unless it is exactly that. */
 export function formatWeight(weight: number): string {
   if (weight === 0) return "0";
+  if (weight < 1 && weight >= 0.9995) return ">0.999";
   return weight < 0.0005 ? "<0.001" : weight.toFixed(3);
 }
 
 export function percent(p: number): string {
   if (p > 0 && p < 0.00005) return "<0.01%";
+  if (p < 1 && p >= 0.99995) return ">99.99%";
   return (p * 100).toFixed(2) + "%";
 }
 

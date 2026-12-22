@@ -33,25 +33,56 @@
 
     <p id="source" class="cue-card"></p>
 
-    <main>
+    <main id="main" data-view="2d">
       <section class="attention" aria-labelledby="attention-title">
-        <h2 id="attention-title">Where each character looks</h2>
-        <p class="how">Each row shows where one character looks, and adds up to 1.</p>
+        <div class="title-row">
+          <h2 id="attention-title">Where each character looks</h2>
+          <button id="try" class="quiet" hidden></button>
+          <fieldset class="choice" id="view"><legend>View</legend></fieldset>
+        </div>
+        <p class="how only-2d">Each row shows where one character looks, and adds up to 1.</p>
         <div class="choosers">
           <fieldset class="choice" id="block"><legend>Block</legend></fieldset>
           <fieldset class="choice" id="head"><legend>Head</legend></fieldset>
         </div>
+        <p id="view-note" role="status"></p>
         <p id="pattern" aria-live="polite"></p>
 
-        <p class="axis">Columns: the character it looks at →</p>
-        <div class="map">
+        <div class="only-3d">
+          <div class="stage-frame">
+            <div id="stage" tabindex="0" role="application" aria-label="3D stage. Left and right arrows choose the character doing the looking. Up and down arrows step through its beams, strongest first. Shift with arrows turns the view, plus and minus zoom, 0 resets the view, and space plays or pauses."></div>
+            <button id="skip" hidden>Skip opening</button>
+          </div>
+          <div class="cue-card caption" id="caption">
+            <p id="character" aria-live="polite"></p>
+            <p id="beams"></p>
+          </div>
+          <div class="bar-row controls">
+            <button id="previous">← Previous</button>
+            <button id="play" aria-pressed="false">Play</button>
+            <button id="following">Next →</button>
+            <button id="all" class="quiet" aria-pressed="false">Show all beams</button>
+            <span class="group">
+              <button id="turn-left" class="quiet" aria-label="Turn the view left">↶ Turn</button>
+              <button id="turn-right" class="quiet" aria-label="Turn the view right">Turn ↷</button>
+              <button id="zoom-in" class="quiet" aria-label="Zoom in">Zoom +</button>
+              <button id="zoom-out" class="quiet" aria-label="Zoom out">Zoom −</button>
+              <button id="reset" class="quiet">Reset view</button>
+            </span>
+          </div>
+          <p class="how">Click a character to make it do the looking, or a lamp to change head. Point at a beam or character for its exact weight; on a touch screen, the first tap reads a character and the second selects it. Drag to turn. Click the stage first to zoom with the wheel; hold Shift and drag to move around when zoomed in.</p>
+          <div id="under-stage"></div>
+        </div>
+
+        <p class="axis only-2d">Columns: the character it looks at →</p>
+        <div class="map only-2d">
           <p class="axis rows">Rows: the character doing the looking →</p>
           <div class="map-room">
             <div id="map" tabindex="0" role="application" aria-label="Attention heatmap. Arrow keys move between cells; hold Shift to move ten."></div>
           </div>
         </div>
-        <div id="under-map"></div>
-        <div class="bar-row">
+        <div id="under-map" class="only-2d"></div>
+        <div class="bar-row only-2d">
           <button id="zoom" aria-pressed="false" hidden>Zoom in</button>
           <span id="hint"></span>
         </div>
@@ -62,10 +93,18 @@
             <span class="gradient"></span>
             <span class="ticks"><span>0</span><span id="middle"></span><span id="top"></span></span>
           </div>
-          <div class="blocked"><span class="swatch"></span>Blocked: a character cannot look at later ones</div>
+          <div class="blocked only-2d"><span class="swatch"></span>Blocked: a character cannot look at later ones</div>
+          <ul class="only-3d stage-key">
+            <li>Beam and tile colour show the weight. Where beams cross, the brighter one shows.</li>
+            <li><span class="pool"></span>The light on the floor and the lit lamp mark the active head. They do not show a weight.</li>
+            <li><span class="empty"></span>The dashed outline is the selected character's own place. A beam there means it looks at itself.</li>
+            <li>Dim letters come later, so the selected character cannot look at them.</li>
+            <li>Where things stand on the stage is layout, not data.</li>
+          </ul>
         </div>
         <p id="scale-note"></p>
         <label class="toggle"><input type="checkbox" id="brighten" /> Brighten faint heads</label>
+        <label class="toggle only-3d"><input type="checkbox" id="one-colour" /> One colour for every head</label>
       </section>
 
       <div class="side">

@@ -29,6 +29,15 @@ describe("how values are shown", () => {
     expect(formatWeight(0)).toBe("0");
   });
 
+  it("never rounds a weight up to exactly 1", () => {
+    expect(formatWeight(0.9994)).toBe("0.999");
+    expect(formatWeight(0.9995)).toBe(">0.999");
+    expect(formatWeight(Math.fround(0.99999994))).toBe(">0.999");
+    expect(formatWeight(1)).toBe("1.000");
+    expect(percent(0.99999)).toBe(">99.99%");
+    expect(percent(1)).toBe("100.00%");
+  });
+
   it("never rounds a small probability down to nothing", () => {
     expect(percent(0.000001)).toBe("<0.01%");
     expect(percent(0)).toBe("0.00%");
@@ -56,8 +65,8 @@ describe("the sentence about a head", () => {
     expect(describeHead(matrix(() => 0, 0.9), chars)).toContain("the first character of the text");
   });
 
-  it("says when there is no clear pattern", () => {
-    expect(describeHead(matrix((r) => r - 1, 0.45), chars)).toContain("no clear pattern");
+  it("says when no simple habit matches", () => {
+    expect(describeHead(matrix((r) => r - 1, 0.45), chars)).toContain("doesn't match any of the simple habits this page checks for");
   });
 
   it("says when the text is too short", () => {

@@ -47,5 +47,5 @@ export function describeHead(matrix: Float32Array, chars: string[]): string {
   const average = `average weight ${formatWeight(best.average)}`;
   return best.average > MOSTLY
     ? `Here, this head mostly looks at ${best.name} (${average}).`
-    : `Here, this head shows no clear pattern. The closest is looking at ${best.name} (${average}).`;
+    : `Here, this head doesn't match any of the simple habits this page checks for. The closest is looking at ${best.name} (${average}).`;
 }

@@ -4,7 +4,8 @@ A website that shows what happens inside a small GPT as it predicts the **next c
 You type some text, a model with 10.7 million parameters trained on Shakespeare runs in your
 browser, and every number you see comes from that run.
 
-**Current state:** the 2D attention view. The 3D fly-through is not built yet.
+**Current state:** one attention block at a time, as a 3D stage or a 2D map. The flight through all
+six blocks is not built yet.
 The plan is in [PLAN.md](PLAN.md).
 
 ## What you can do today
@@ -13,8 +14,12 @@ The plan is in [PLAN.md](PLAN.md).
 - Type your own text. The model then downloads (about 24 MB, compressed download) and runs on
   your own device. Your text is not sent anywhere. The browser keeps the download, so a
   later visit does not fetch it again.
-- See where each character looks, as a heatmap for any block and head, and read the exact
-  weight of any cell by hovering, tapping or using the arrow keys.
+- See where each character looks, for any block and head, on a 3D stage: characters are tiles,
+  and beams of light run from one character to the ones it looks at. A beam's brightness is
+  linear in the real weight. Turn, zoom, play through the text, and point at anything for its value.
+- Switch to a 2D heatmap of the same text, character, block and head. Phones and devices set to
+  reduce motion start there, and download the 3D code (about 145 kB compressed) only if you switch.
+  The stage holds up to 64 characters; longer text is shown in 2D.
 - Read the top ten probabilities for the next character.
 
 The model knows 65 characters: English letters, space, new line and `! $ & ' , - . 3 : ; ?`.
@@ -62,7 +67,7 @@ You need Node 24. The browser test uses Microsoft Edge; set `CI=1` to use Playwr
 ```bash
 cd web
 npm ci
-npm test              # tokenizer checks
+npm test              # tokenizer, layout, colour and wording checks
 npm run test:browser  # builds the site and compares it with PyTorch's values
 npm run preview       # then open http://127.0.0.1:4173/inside-a-gpt/
 ```

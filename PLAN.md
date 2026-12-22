@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-**Milestones 1 and 2 are complete** (2026-12-22). Milestone 3 has not started. The model source is `../Mini-GPT`, read-only.
+**Milestones 1 and 2 are complete** (2026-12-22). Milestone 3 is built and tested locally, not yet published. The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 
@@ -237,6 +237,20 @@ hovered and keyed weights, cell colours, highlighted characters and next-charact
 the Trace, and a second visit downloads neither the model nor the runtime. At 256 characters,
 redrawing after a key, head change or zoom took about 8 ms on the development machine. Phone
 layout was checked in Edge's phone emulation, not on a real phone.
+
+**Milestone 3 results (local only).** Every drawn beam equals the Trace for all 36 heads and all
+33 characters of the saved run, and the centre line of the strongest beam is the head's colour
+times the weight, to within one screen level. Orbiting on Intel UHD Graphics (144 Hz screen,
+1152 by 532 stage) ran at 144 fps with 33 characters and 144 fps with 64; at twice the resolution
+it was 140 and 139 fps. The slowest case, 64 characters with all 64 beams at twice the
+resolution, ran at 95 fps. Decisions made on the way:
+
+- The site opens on block 5, head 1, and suggests block 1, head 1.
+- The selected character steps out beside its own place, which stays as a dashed outline, so no
+  tile covers another. Orbiting is limited to about 30 degrees each way for the same reason.
+- Zoom narrows the view instead of moving the camera, so it cannot create new overlaps.
+- Weak beams are honestly faint. The page says how many are too faint to see, and outlines the
+  one pointed at without changing its brightness.
 
 ## 9. Biggest risks
 

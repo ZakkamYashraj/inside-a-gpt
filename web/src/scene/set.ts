@@ -4,7 +4,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Theme } from "../theme";
 import type { Rgb } from "../view/format";
 import { BACKDROP } from "./colours";
-import { FORWARD, ROW, TILE, type Layout } from "./layout";
+import { ROW, type Layout } from "./layout";
 
 /** Anything a beam can pass in front of is painted no lighter than this. */
 const DARK = `rgb(${BACKDROP})`;
@@ -25,6 +25,9 @@ function box(width: number, height: number, depth: number, x: number, y: number,
   return new THREE.BoxGeometry(width, height, depth).translate(x, y, z);
 }
 
+/** How far a platform reaches in front of the row standing on it. */
+export const PLATFORM_FRONT = 1.2;
+
 export interface Dimensions {
   /** Half the width of the acting area, to the inner edge of the curtains. */
   half: number;
@@ -37,11 +40,11 @@ export interface Dimensions {
 }
 
 export function dimensions(layout: Layout): Dimensions {
-  const half = Math.max(layout.width, 14) / 2 + 0.35;
+  const half = Math.max(layout.width, 14) / 2 + 0.95;
   const rise = (layout.rows.length - 1) * ROW.up;
   const back = -(layout.rows.length - 1) * ROW.back - 3;
   const top = rise + 2.6 + half * 0.52;
-  return { half, front: FORWARD + 1.75, back, top, rig: { y: top - 0.85, z: back + 1.6 } };
+  return { half, front: 2.7, back, top, rig: { y: top - 0.6, z: back + 1.6 } };
 }
 
 /** Planks. Warm where they are lit at the front edge, near-black where beams pass over. */
@@ -116,10 +119,10 @@ function platforms(layout: Layout, d: Dimensions): THREE.Object3D {
   const group = new THREE.Group();
   const solid: THREE.BufferGeometry[] = [];
   const edges: THREE.BufferGeometry[] = [];
-  const width = layout.width + 1;
+  const width = layout.width + 2.4;
   for (let step = 1; step < layout.rows.length; step++) {
     const y = step * ROW.up;
-    const front = -step * ROW.back + FORWARD + TILE.depth;
+    const front = -step * ROW.back + PLATFORM_FRONT;
     const depth = front - d.back;
     solid.push(box(width, ROW.up, depth, 0, y - ROW.up / 2, front - depth / 2));
     edges.push(box(width, 0.06, 0.05, 0, y - 0.03, front + 0.01));
@@ -198,15 +201,15 @@ function curtains(d: Dimensions, theme: Theme) {
   const folds = Math.round(wide * 1.1);
   const top = drape(wide, 3, folds, theme.curtain, (_, v) => 0.75 - 0.5 * v);
   const fringe = drape(wide, 0.16, folds, gold, () => 0.6);
-  top.position.set(0, d.top + 3, z + 0.45);
-  fringe.position.set(0, d.top + 0.16, z + 0.48);
+  top.position.set(0, d.top + 3, z + 0.7);
+  fringe.position.set(0, d.top + 0.16, z + 0.73);
   // The wall round the stage opening, with a gilt moulding. Only seen from the side.
   const height = d.top + 12;
   const flats = [-1, 1].map((side) => {
     const edge = side * (d.half + width - 0.3);
-    const wall = new THREE.Mesh(box(30, height, 0.1, edge + side * 15, height / 2 - 1.8, d.front + 0.1), new THREE.MeshBasicMaterial({ color: "#17110d" }));
+    const wall = new THREE.Mesh(box(30, height, 0.1, edge + side * 15, height / 2 - 1.8, d.front + 0.45), new THREE.MeshBasicMaterial({ color: "#17110d" }));
     const moulding = new THREE.Mesh(
-      mergeGeometries([0, 0.55].map((x) => box(x ? 0.06 : 0.16, height, 0.12, edge + side * x, height / 2 - 1.8, d.front + 0.14))),
+      mergeGeometries([0, 0.55].map((x) => box(x ? 0.06 : 0.16, height, 0.12, edge + side * x, height / 2 - 1.8, d.front + 0.49))),
       new THREE.MeshBasicMaterial({ color: "#5e4523" }),
     );
     return new THREE.Group().add(wall, moulding);
@@ -215,7 +218,7 @@ function curtains(d: Dimensions, theme: Theme) {
 }
 
 /** A truss with one numbered lamp per head. The chosen head's lens is lit, at a fixed strength. */
-function rig(d: Dimensions, theme: Theme, colours: Rgb[], head: number): THREE.Object3D {
+export function rig(d: Dimensions, theme: Theme, colours: Rgb[], head: number): THREE.Object3D {
   const group = new THREE.Group();
   const { y, z } = d.rig;
   const length = d.half * 2 + 3;
@@ -287,10 +290,11 @@ function rig(d: Dimensions, theme: Theme, colours: Rgb[], head: number): THREE.O
   return group;
 }
 
-export function buildSet(layout: Layout, theme: Theme, colours: Rgb[], head: number) {
+/** Everything except the rig, which changes with the head. */
+export function buildSet(layout: Layout, theme: Theme) {
   const size = dimensions(layout);
   const group = new THREE.Group();
   const { sides, flats, top } = curtains(size, theme);
-  group.add(floor(size), frontEdge(size), platforms(layout, size), walls(size), ...sides, ...flats, top, rig(size, theme, colours, head));
+  group.add(floor(size), frontEdge(size), platforms(layout, size), walls(size), ...sides, ...flats, top);
   return { group, size, sides, flats };
 }

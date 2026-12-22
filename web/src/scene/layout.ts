@@ -4,10 +4,15 @@ export type Point = [number, number, number];
 
 export const TILE = { width: 1, height: 1.3, depth: 0.3, step: 1.1 };
 export const ROW = { back: 2.3, up: 1.15 };
-/** How far the selected character steps forward from its place. */
-export const FORWARD = 1.15;
+/** The selected character steps out beside its own place, with this much air on both sides. */
+export const STEP_OUT = { forward: 0.28, air: 0.38 };
 export const LONGEST_ROW = 24;
 export const MOST_BEAMS = 8;
+/** Longer texts stay in 2D: the letters would be too small to read. */
+export const MOST_CHARACTERS = 64;
+
+/** How far the viewer may orbit, in radians. Within this no tile covers the selected one's neighbours. */
+export const ORBIT = { turn: 0.52, lowest: 0.05, highest: 0.36 };
 
 /** Split the text into rows, only after spaces and line breaks where possible, as evenly as it can. */
 export function splitRows(chars: string[], longest = LONGEST_ROW): number[] {
@@ -35,7 +40,9 @@ export interface Layout {
   rows: number[];
   /** Widest row, in stage units. */
   width: number;
-  /** The floor point under each character's own place. First row at the back, last at the front. */
+  /** Which row each character is in. 0 is the back. */
+  rowOf: number[];
+  /** The floor point under each character when nobody has stepped out. */
   places: Point[];
 }
 
@@ -43,14 +50,31 @@ export function layOut(chars: string[]): Layout {
   const rows = splitRows(chars);
   const widest = Math.max(...rows);
   const places: Point[] = [];
+  const rowOf: number[] = [];
   rows.forEach((count, row) => {
     const behind = rows.length - 1 - row;
     for (let i = 0; i < count; i++) {
+      rowOf.push(row);
       // Rows share a left margin, like lines of text.
       places.push([(i - (widest - 1) / 2) * TILE.step, behind * ROW.up, -behind * ROW.back]);
     }
   });
-  return { rows, width: widest * TILE.step, places };
+  return { rows, width: widest * TILE.step, rowOf, places };
+}
+
+/**
+ * Where everyone stands once `from` has stepped out. Its row opens up, so it stands beside
+ * its empty place instead of in front of anyone. The last point is that empty place.
+ */
+export function stand({ places, rowOf }: Layout, from: number): Point[] {
+  const extra = TILE.step + 2 * STEP_OUT.air;
+  const points = places.map(([x, y, z], i): Point => {
+    if (rowOf[i] !== rowOf[from]) return [x, y, z];
+    if (i === from) return [x - extra / 2 + TILE.step + STEP_OUT.air, y, z + STEP_OUT.forward];
+    return [x + (i < from ? -extra / 2 : extra / 2), y, z];
+  });
+  const [x, y, z] = places[from];
+  return [...points, [x - extra / 2, y, z]];
 }
 
 export interface Beam {
@@ -76,34 +100,37 @@ export interface Arc {
   end: Point;
   /** How far the middle rises above the straight line between the ends. */
   rise: number;
-  /** How far the middle swings to the viewer's right, so a beam straight behind is not seen end-on. */
-  lean: number;
 }
 
-/** Closer than this sideways, a beam would run almost straight away from the audience. */
-const SAME_COLUMN = 1.05;
-
 /**
- * Arcs over the tiles. The rise grows with distance, so beams going the same way sit one
- * inside another instead of crossing. Each leaves from its own spot along the tile's top.
+ * An arc to every character `from` may look at, in order. All of them rise above the rows
+ * behind, and higher the farther they go, so they sit one inside another against the dark wall.
  */
-export function arcs(beams: Beam[], from: number, { places }: Layout): Arc[] {
-  const top = (p: Point, forward = 0): Point => [p[0], p[1] + TILE.height, p[2] + forward];
-  const source = top(places[from], FORWARD);
-  const reach = (b: Beam) => places[b.to][0] - source[0];
-  // Left-going beams use the left half, the farthest nearest the middle; right-going ones mirror that.
-  const behind = beams.filter((b) => Math.abs(reach(b)) < SAME_COLUMN).sort((a, b) => b.to - a.to);
-  const left = beams.filter((b) => reach(b) <= -SAME_COLUMN).sort((a, b) => reach(b) - reach(a));
-  const right = beams.filter((b) => reach(b) >= SAME_COLUMN).sort((a, b) => reach(b) - reach(a));
-  const order = [...left, ...behind, ...right];
-  const room = TILE.width * 0.8;
-  return beams.map((beam) => {
-    const slot = (order.indexOf(beam) + 0.5) / order.length - 0.5;
-    const start: Point = [source[0] + slot * room, source[1], source[2]];
-    // A beam to itself lands on the empty place the character stepped out of.
-    const end = top(places[beam.to]);
+export function arcs(standing: Point[], from: number, { rowOf }: Layout): Arc[] {
+  const top = (p: Point): Point => [p[0], p[1] + TILE.height, p[2]];
+  const source = top(standing[from]);
+  const places = standing.slice(0, from).concat([standing[standing.length - 1]]); // itself: the empty place
+  const reach = places.map((p) => p[0] - source[0]);
+  const side = (i: number) => (reach[i] < 0 ? -1 : 1);
+  // Each leaves from its own spot along the tile's top. Left-going ones use the left part, the
+  // farthest nearest the middle; right-going ones mirror that. So beams going one way do not cross.
+  const order = places.map((_, i) => i).sort((a, b) => side(a) - side(b) || reach[b] - reach[a]);
+  const slot: number[] = [];
+  order.forEach((i, at) => (slot[i] = (at + 0.5) / order.length - 0.5));
+
+  const behind = rowOf[from];
+  const clear = behind ? behind * (ROW.up + 0.42 * ROW.back) + 0.35 : 1;
+  return places.map((place, i) => {
+    const start: Point = [source[0] + slot[i] * TILE.width * 0.8, source[1], source[2]];
+    const end = top(place);
     const distance = Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
-    const rise = 0.4 + 0.235 * distance;
-    return { start, end, rise, lean: behind.includes(beam) ? 0.4 + 0.5 * rise : 0 };
+    const rise = clear + 0.15 * distance;
+    return { start, end, rise };
   });
+}
+
+/** A point on an arc's centre line. The beam shader repeats this. */
+export function arcPoint({ start, end, rise }: Arc, t: number): Point {
+  const up = rise * (1 - Math.abs(2 * t - 1) ** ARC_POWER);
+  return [0, 1, 2].map((k) => start[k] + (end[k] - start[k]) * t + (k === 1 ? up : 0)) as Point;
 }

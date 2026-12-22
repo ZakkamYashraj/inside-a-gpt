@@ -90,6 +90,12 @@ export class Heatmap {
     this.onSelect(this.selected);
   }
 
+  /** Call when the map comes back on screen: its size cannot be worked out while it is hidden. */
+  reappear(): void {
+    this.layout();
+    this.reveal();
+  }
+
   setZoom(zoomed: boolean): void {
     this.zoomed = zoomed;
     this.layout();
@@ -117,6 +123,7 @@ export class Heatmap {
   }
 
   private layout(): void {
+    if (!this.scroller.parentElement!.clientWidth) return; // hidden
     this.cell = this.zoomed ? Math.max(ZOOMED, this.fitCell()) : this.fitCell();
     this.margin = this.cell >= LETTERS_FROM ? 18 : 28;
     const total = Math.ceil(this.margin + this.cell * this.length);
@@ -148,7 +155,7 @@ export class Heatmap {
   }
 
   private schedule(): void {
-    this.frame ||= requestAnimationFrame(() => this.draw());
+    if (this.scroller.clientWidth) this.frame ||= requestAnimationFrame(() => this.draw());
   }
 
   private makeHatch(): CanvasPattern {

@@ -28,7 +28,6 @@ progress { width: 100%; height: 0.6rem; accent-color: var(--tungsten); }
 #problem { white-space: pre-line; color: var(--tungsten); }
 .cue-card { border-left: 4px solid var(--tungsten); background: #1c1a17; padding: 0.5rem 0.8rem; }
 #source { margin: 0.5rem 0 0; padding-block: 0.15rem; font-size: 0.85rem; }
-.attention h2 { margin-top: 0.6rem; }
 .how, .axis { margin: 0.2rem 0; }
 .how { font-size: 0.85rem; }
 .choosers { display: flex; flex-wrap: wrap; column-gap: 2rem; }
@@ -41,6 +40,13 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 2rem; }
   main { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
 }
 section, .side { min-width: 0; }
+/* The stage gets the full width, with the details side by side under it. */
+main[data-view="3d"] { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 56rem) {
+  /* Tall enough to fill the window under the controls, so the whole stage is seen at once. */
+  #stage { aspect-ratio: auto; max-height: none; height: clamp(26rem, 100vh - 22.7rem, 40rem); }
+  [data-view="3d"] .side { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 2rem; align-items: start; }
+}
 
 .choice { display: flex; flex-wrap: wrap; align-items: center; border: 0; margin: 0.4rem 0; padding: 0; }
 .choice legend { float: left; width: 3.2rem; font-size: 1.2rem; }
@@ -49,6 +55,33 @@ section, .side { min-width: 0; }
 .choice span { display: grid; place-items: center; width: 2.6rem; height: 2.4rem; border: 1px solid #6b655a; margin-left: -1px; font-family: var(--font-value); }
 .choice input:checked + span { background: var(--tungsten); color: var(--stage); font-weight: 700; }
 .choice input:focus-visible + span { outline: 3px solid var(--cue); outline-offset: -3px; }
+
+[data-view="2d"] .only-3d, [data-view="3d"] .only-2d { display: none !important; }
+button.quiet { background: transparent; border-color: #6b655a; font-size: 0.95rem; padding: 0.35rem 0.7rem; }
+#try { border-color: var(--tungsten); text-transform: none; letter-spacing: 0.02em; }
+.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 1rem; border-bottom: 3px solid var(--curtain); padding-bottom: 0.3rem; margin-top: 0.6rem; }
+.title-row h2 { margin: 0 auto 0 0; border: 0; }
+.title-row .choice { margin: 0; }
+#view span { width: 3rem; }
+#view input:disabled + span { opacity: 0.45; }
+#view-note { font-size: 0.85rem; }
+.stage-frame { position: relative; margin-top: 0.4rem; background: #070605; }
+#stage { aspect-ratio: 15 / 8; max-height: 78vh; width: 100%; overflow: hidden; }
+#stage:focus-visible { outline-offset: 0; }
+#stage canvas { display: block; cursor: grab; touch-action: pan-y; }
+#skip { position: absolute; right: 0.8rem; bottom: 0.8rem; }
+.caption p { margin: 0; }
+#character { font: 700 1.5rem/1.2 var(--font-heading); letter-spacing: 0.02em; color: var(--tungsten); }
+.readout #character { font-size: 1.25rem; margin-bottom: 0.4rem; }
+#beams { font-size: 0.85rem; }
+.controls { gap: 0.4rem 0.5rem; }
+.controls .group { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-left: auto; }
+.stage-key { flex: 1 1 22rem; margin: 0; padding: 0; list-style: none; }
+.stage-key li { margin-bottom: 0.2rem; }
+.pool, .empty { display: inline-block; vertical-align: middle; margin-right: 0.4rem; width: 1.6rem; height: 0.7rem; }
+.pool { background: radial-gradient(closest-side, var(--head), transparent); }
+.empty { width: 0.9rem; height: 1.1rem; border: 1px dashed var(--cue); }
+[data-view="3d"] .gradient { background: linear-gradient(to right in srgb, var(--stage), var(--head)); }
 
 .axis { font-size: 0.85rem; color: var(--chalk); }
 .map { display: flex; align-items: flex-start; gap: 4px; }
