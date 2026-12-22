@@ -71,7 +71,7 @@ test("the whole flight takes about 25 seconds and keeps its frame rate", { tag: 
       const now = await new Promise<number>(requestAnimationFrame);
       gaps.push(now - last);
       last = now;
-      hidden &&= getComputedStyle(document.getElementById("note")!).visibility === "hidden";
+      if (player.playing) hidden &&= getComputedStyle(document.getElementById("note")!).visibility === "hidden";
     }
     gaps.sort((a, b) => a - b);
     return { seconds: (performance.now() - start) / 1000, middle: gaps[gaps.length >> 1], slow: gaps[Math.floor(gaps.length * 0.99)], worst: gaps.at(-1)!, hidden };

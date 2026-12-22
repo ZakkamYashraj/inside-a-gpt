@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-**Milestones 1, 2 and 3 are complete** (2026-12-22). Milestone 4 has an approved storyboard (section 8); its first stills are being reviewed. The model source is `../Mini-GPT`, read-only.
+**Milestones 1, 2 and 3 are complete** (2026-12-22). Milestone 4 is built and tested locally, and is waiting for review; the live site still shows milestone 3. The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 
@@ -260,16 +260,17 @@ prediction is read from its vector.
 |---|---:|---|
 | Entrance: characters walk on | 1.8 s | `text`, `ids` |
 | Strips: each character becomes a list of numbers | 1.4 s | `residuals[0]`, letter and position already added |
-| Block 1 | 3.4 s | `attention`, `attn_out`, `mlp_out` |
+| Block 1 | 4.2 s | `attention`, `attn_out`, `mlp_out` |
 | Blocks 2 to 5 | 3.0 s each | the same |
 | Block 6 | 2.4 s | the same |
 | Finale: ten bars and "everything else" | 3.0 s | softmax of the last row of `logits` |
 
-That is 24 s, then the show waits for a pick. A repeat takes 5.0 s: walk on 0.8, new strip 0.4, six
+That is 24.8 s, then the show waits for a pick. Block 1 holds its last picture longest, because it
+teaches the pattern. A repeat takes 5.0 s: walk on 0.8, new strip 0.4, six
 blocks at 0.4 each, bars 1.4.
 
 - **Captions:** one per act, at most 8 words, for people who know nothing about AI. They say what
-  the data shows, never why. Feed-forward is "each character updates on its own"; its technical
+  the data shows, never why. One that comes back starts with "Again". Feed-forward is "each character updates on its own"; its technical
   name appears only in the panel.
 - **Head shown:** the one with the strongest single beam from the lead. The screen says so.
 - **Beams** grow in length, never in brightness. Repeats cut between beams, with no cross-fade and
@@ -286,6 +287,20 @@ blocks at 0.4 each, bars 1.4.
 - **Limits:** past 64 characters the show continues in 2D. At 256, picking stops. Both say why.
 - **Brighten**, in 3D, scales to the selected character's strongest beam, and is offered when that
   is under 0.25. Rows keep their line breaks when a character joins.
+
+**Milestone 4 results (local, not yet published).** The whole show is a function of the Trace and
+the time, so playing, stepping and skipping cannot disagree. Browser tests check that:
+
+- at every step, strips, beams and bars equal the Trace, and 3D and 2D say the same;
+- lamp numbers are fully in the picture or absent throughout the flight, and at every step all
+  characters and words fit, at 1440, 1024 and 780 px;
+- 50 picks and 5 replays leave nothing behind on the graphics chip, and memory stays level
+  (8 to 9 MB of JavaScript heap);
+- picks, "Finish this word", reduced motion, and the limits at 64 and 256 characters work.
+
+A real-time flight took 24.8 s with a median frame of 6.9 ms on the development machine (144 Hz).
+99% of frames took under 8 ms; the slowest took about 60 ms. From the highest seats a lamp can
+hang in front of up to 2% of the beams. Phones were checked in emulation only.
 
 ## 9. Biggest risks
 
