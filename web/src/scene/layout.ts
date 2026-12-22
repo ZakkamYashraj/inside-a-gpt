@@ -8,6 +8,8 @@ export const ROW = { back: 2.3, up: 1.88, plinth: 0.78 };
 /** The selected character steps out beside its own place, with this much air on both sides. */
 export const STEP_OUT = { forward: 0.28, air: 0.38 };
 export const LONGEST_ROW = 24;
+/** On an upright phone the rows are short, so that the letters are large enough to read. */
+export const TALL_ROW = 10;
 export const MOST_BEAMS = 8;
 /** Longer texts stay in 2D: the letters would be too small to read. */
 export const MOST_CHARACTERS = 64;
@@ -38,9 +40,9 @@ export function splitRows(chars: string[], longest = LONGEST_ROW): number[] {
 }
 
 /** A character has joined: every line break stays where it is, so nobody else changes rows. */
-export function extendRows(rows: number[]): number[] {
+export function extendRows(rows: number[], longest = LONGEST_ROW): number[] {
   const last = rows.at(-1)!;
-  return last < LONGEST_ROW ? [...rows.slice(0, -1), last + 1] : [...rows, 1];
+  return last < longest ? [...rows.slice(0, -1), last + 1] : [...rows, 1];
 }
 
 /** So many of the last characters stay on stage with the bars, at least. */
@@ -56,9 +58,11 @@ export interface Layout {
   rowOf: number[];
   /** The point under each character, on top of its plinth, when nobody has stepped out. */
   places: Point[];
+  /** Laid out for an upright phone, on a narrower stage. */
+  tall: boolean;
 }
 
-export function layOut(rows: number[]): Layout {
+export function layOut(rows: number[], tall = false): Layout {
   const widest = Math.max(...rows);
   const places: Point[] = [];
   const rowOf: number[] = [];
@@ -70,7 +74,7 @@ export function layOut(rows: number[]): Layout {
       places.push([(i - (widest - 1) / 2) * TILE.step, behind * ROW.up + ROW.plinth, -behind * ROW.back]);
     }
   });
-  return { rows, width: widest * TILE.step, rowOf, places };
+  return { rows, width: widest * TILE.step, rowOf, places, tall };
 }
 
 /**

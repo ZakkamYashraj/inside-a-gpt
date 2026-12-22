@@ -39,15 +39,17 @@ export interface Dimensions {
   /** Bottom of the top curtain. */
   top: number;
   rig: { y: number; z: number };
+  tall: boolean;
 }
 
 export function dimensions(layout: Layout, act: Act): Dimensions {
   // Room for scenery beside the characters, and for bars behind them.
-  const half = Math.max(layout.width, 14) / 2 + 2.2;
+  const half = Math.max(layout.width, layout.tall ? 9 : 14) / 2 + 2.2;
   const behind = layout.rows.length - 1;
-  const top = behind * ROW.up + ROW.plinth + 2.6 + half * 0.54;
+  // A narrow stage is not as high by itself, so it is raised to keep the lamps above the beams.
+  const top = behind * ROW.up + ROW.plinth + 2.6 + half * 0.54 + (layout.tall ? 2 : 0);
   // The rig hangs over the beams, so it stays below the top curtain from every seat.
-  return { half, front: 2.7, back: -behind * ROW.back - (act === "finale" ? 5 : 3), top, rig: { y: top - 1.05, z: -0.6 } };
+  return { half, front: 2.7, back: -behind * ROW.back - (act === "finale" ? 5 : 3), top, rig: { y: top - 1.05, z: -0.6 }, tall: layout.tall };
 }
 
 /** Planks. Warm where they are lit at the front edge, near-black where beams pass over. */

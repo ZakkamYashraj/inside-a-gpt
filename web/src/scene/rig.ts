@@ -23,7 +23,8 @@ export interface Lamps {
   plates(): { opacity: number; corners: THREE.Vector3[] }[];
 }
 
-export const lampX = (d: Dimensions, i: number) => (i - (COUNT - 1) / 2) * ((d.half * 2 * 0.82) / COUNT);
+/** On a narrow stage the lamps hang no wider than the longest row, so all six fit an upright picture. */
+export const lampX = (d: Dimensions, i: number) => (i - (COUNT - 1) / 2) * ((d.tall ? (d.half * 2 - 4.4) * 0.95 : d.half * 2 * 0.82) / COUNT);
 
 export function buildLamps(d: Dimensions, theme: Theme): Lamps {
   const group = new THREE.Group();
@@ -65,13 +66,15 @@ export function buildLamps(d: Dimensions, theme: Theme): Lamps {
     cans.push(can.applyMatrix4(tip));
     return new THREE.Mesh(new THREE.CircleGeometry(0.33, 28).translate(0, 0, 0.4).applyMatrix4(tip), new THREE.MeshBasicMaterial());
   });
+  // On a narrow stage the plates shrink, so that neighbours do not overlap.
+  const fit = d.tall ? Math.min(1, (lampX(d, 1) - lampX(d, 0)) / VALUE.width) : 1;
   group.add(new THREE.Mesh(mergeGeometries(cans), new THREE.MeshLambertMaterial({ color: "#4a453d", side: THREE.DoubleSide })), ...lenses);
 
   // One texture for each kind of plate, repainted in place.
   const kinds = [PLAIN, VALUE].map((size) => {
     const map = canvasTexture(size.pixels * COUNT, 128, () => {});
     const plates = Array.from({ length: COUNT }, (_, i) => {
-      const geometry = new THREE.PlaneGeometry(size.width, size.height).translate(lampX(d, i), y + size.up, z + 0.12);
+      const geometry = new THREE.PlaneGeometry(size.width * fit, size.height * fit).translate(lampX(d, i), y + size.up * (d.tall ? 0.9 : 1), z + 0.12);
       const { uv } = geometry.attributes;
       for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / COUNT);
       return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, transparent: true }));

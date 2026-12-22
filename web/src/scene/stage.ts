@@ -39,12 +39,18 @@ export interface Shown {
 /** The whole stage; everyone and the lamps; everyone; the last few characters; or the bars with the last few characters. */
 export type Frame = "whole" | "cast" | "rows" | "lead" | "bars";
 const CLOSE_UP = 7;
+/** The close view of an upright phone. */
+const TALL_CLOSE = 6;
+/** How many rows stay readable while someone types, with a keyboard over half the screen. */
+const TYPING_ROWS = 3;
 
 /** Where the audience sits, and what fills the picture. */
 export interface Seat {
   turn: number;
   lift: number;
   frame: Frame;
+  /** On an upright phone: the characters a close view pulls back to keep in the picture. */
+  reach?: number[];
 }
 
 /** Everything about one moment except who looks at whom. */
@@ -154,6 +160,11 @@ export class Stage {
   private calm = false;
   /** Whether pressing a number would pick a character. */
   keysOn = false;
+  /** Room at the top of the picture, in CSS pixels, for words laid over it. */
+  headroom = 0;
+  /** Someone is typing, so only the characters matter. */
+  typing = false;
+  private tall = false;
 
   constructor(
     private readonly holder: HTMLElement,
@@ -214,13 +225,14 @@ export class Stage {
   setCast(now: Prepared, before?: Prepared, picked?: number): void {
     this.trace = now.trace;
     this.chars = now.chars;
-    this.layout = layOut(now.rows);
+    this.tall = now.tall;
+    this.layout = layOut(now.rows, now.tall);
     this.shown = undefined;
     this.move = undefined;
-    this.stood = before && stand(layOut(before.rows), before.lead);
+    this.stood = before && stand(layOut(before.rows, before.tall), before.lead);
     this.kept = Math.max(rowsKept(now.rows), before ? rowsKept(before.rows) : 1);
     for (const part of [this.tiles, this.stands, this.bars, this.barsBefore]) if (part) dispose(part.group);
-    const wanted = `${now.rows.length} ${this.layout.width}`;
+    const wanted = `${now.rows.length} ${this.layout.width} ${now.tall}`;
     if (wanted !== this.built) {
       if (this.theatre) dispose(this.theatre.group);
       if (this.lamps) dispose(this.lamps.group);
@@ -411,6 +423,12 @@ export class Stage {
   /** Zoom and shift that make the wanted part of the stage fill the picture, whatever its shape. */
   private framing(): { zoom: number; x: number; y: number } {
     const { at, was = at, move } = this.scenery.camera;
+    if (this.tall) {
+      const b = this.fitTall(at);
+      const a = move === 1 ? b : this.fitTall(was);
+      const mix = (from: number, to: number) => from + (to - from) * move;
+      return { zoom: mix(a.zoom, b.zoom), x: mix(a.x, b.x), y: mix(a.y, b.y) };
+    }
     const fit = (what: Frame) => {
       const first = what === "lead" ? this.chars.length - this.closeUp : what === "bars" ? Math.max(0, this.chars.length - LAST_FEW) : 0;
       const corners: Point[] = [];
@@ -440,6 +458,47 @@ export class Stage {
     const a = move === 1 ? b : fit(was.frame);
     const mix = (from: number, to: number) => from + (to - from) * move;
     return { zoom: mix(a.zoom, b.zoom), x: mix(a.x, b.x), y: mix(a.y, b.y) };
+  }
+
+  /**
+   * The same for an upright phone. Everything wanted fills the width, below the words at the top, and
+   * stands low in the picture, where beams have the room above it.
+   */
+  private fitTall({ frame, reach = [] }: Seat): { zoom: number; x: number; y: number } {
+    const count = this.chars.length;
+    const { rows } = this.layout;
+    const near = frame === "lead" || frame === "rows";
+    // Close on the last few characters, unless a beam reaches past them: then the whole stage.
+    const close = near && reach.every((to) => to >= count - TALL_CLOSE);
+    let first = 0;
+    if (this.typing) first = rows.slice(0, -TYPING_ROWS).reduce((a, b) => a + b, 0);
+    else if (close) first = Math.max(0, count - TALL_CLOSE);
+    else if (frame === "bars") first = count - Math.max(rows.at(-1)!, Math.min(count, LAST_FEW));
+    const corners: Point[] = [];
+    const add = (i: number) => {
+      const [x, y, z] = this.standing[i];
+      for (const a of [-0.55, 0.55]) for (const b of [-ROW.plinth - 0.5, TILE.height + 0.1]) corners.push([x + a * TILE.width, y + b, z + PLINTH_DEPTH / 2]);
+    };
+    for (let i = first; i < this.standing.length; i++) add(i);
+    if (near && !this.typing) {
+      for (const to of reach) {
+        const arc = this.arcs[to];
+        if (arc) corners.push(arcPoint(arc, 0.5), arcPoint(arc, 0.25), arcPoint(arc, 0.75));
+      }
+    }
+    if (frame === "bars") corners.push(...(this.scenery.bars?.of === "before" ? this.barsBefore : this.bars)!.frame);
+    else if (!close && !this.typing) {
+      const { rig } = this.size;
+      const end = lampX(this.size, HEAD_COLOURS.length - 1) + lampX(this.size, 1) / 1.6 - lampX(this.size, 0) / 1.6;
+      for (const x of [-1, 1]) for (const y of [-1, 1]) corners.push([x * end, rig.y + y, rig.z + 0.6]);
+    }
+    const seen = corners.map((p) => this.project(p));
+    const [left, right] = [Math.min(...seen.map((p) => p.x)), Math.max(...seen.map((p) => p.x))];
+    const [bottom, top] = [Math.min(...seen.map((p) => p.y)), Math.max(...seen.map((p) => p.y))];
+    const ceiling = 1 - (2 * this.headroom) / Math.max(1, this.holder.clientHeight);
+    const zoom = Math.min(4, 1.94 / (right - left), (ceiling + 0.97) / (top - bottom));
+    const spare = ceiling + 0.97 - (top - bottom) * zoom;
+    return { zoom, x: (-(left + right) / 2) * zoom, y: -0.99 + spare * 0.2 - bottom * zoom };
   }
 
   // ---- Drawing ------------------------------------------------------------------------------
@@ -783,6 +842,7 @@ export class Stage {
 
   /** How many of the last characters the close-up shows. Fewer in a taller picture, so they fill it. */
   get closeUp(): number {
+    if (this.tall) return Math.min(TALL_CLOSE, this.layout.rows.at(-1)!);
     return Math.min(CLOSE_UP, Math.floor(this.camera.aspect * 3), this.layout.rows.at(-1)!);
   }
 

@@ -2,6 +2,7 @@
 import { isStored, removeOld, type Asset } from "./assets";
 import { ModelClient, WorkerError } from "./model";
 import { Player } from "./player";
+import { arrange, fitKeyboard, listenToMenu } from "./phone";
 import { fetchOk, loadSavedPick, loadSavedTrace } from "./saved";
 import { HEAD_COLOURS, tooFaint } from "./scene/colours";
 import { chooseBeams, MOST_CHARACTERS } from "./scene/layout";
@@ -19,6 +20,7 @@ import { drawPanel } from "./view/panel";
 import { describeHead } from "./view/pattern";
 import runtimeUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import "./style.css";
+import "./phone.css";
 
 declare const __RUNTIME__: { bytes: number; compressed: number; sha256: string };
 declare const __MODEL_COMPRESSED__: number;
@@ -86,6 +88,12 @@ let download = "";
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const phone = matchMedia("(max-width: 47.99rem), (pointer: coarse) and (max-height: 32rem)");
 const wide = matchMedia("(min-width: 56rem)");
+/** Held upright, a phone has a stage of its own shape. */
+const upright = matchMedia("(max-width: 47.99rem) and (orientation: portrait)");
+/** What the next use of the model downloads, in compressed bytes. */
+let missing = 0;
+/** Run was tapped, so the text plays as soon as it has been read. */
+let playNext = false;
 let client: ModelClient | undefined;
 let loading: Promise<ModelClient> | undefined;
 /** The one downloading now. One that has been given up on has nothing more to say. */
@@ -113,6 +121,10 @@ function element(tag: string, text = "", className = ""): HTMLElement {
 
 const is3D = () => $("main").dataset.view === "3d";
 const lead = () => now.lead;
+/** Someone has the text box of a phone, and so the keyboard is up. */
+const typing = () => phone.matches && document.activeElement === input;
+/** A run, laid out for this screen. */
+const staged = (trace: Trace) => prepare(trace, tokenizer.chars, upright.matches);
 
 /** Wait for these fonts. One that cannot be fetched is done without: every one has a stand-in. */
 const fonts = (...wanted: string[]) => Promise.allSettled(wanted.map((font) => document.fonts.load(font)));
@@ -152,7 +164,13 @@ function forget(): void {
 
 /** A typed text, or a starter. It keeps its place in the show, or rests at the bars. */
 function showTrace(trace: Trace, ms?: number): void {
-  const program = flight(prepare(trace, tokenizer.chars));
+  const program = flight(staged(trace));
+  if (playNext) {
+    playNext = false;
+    stage?.resetView();
+    stage?.rehearse();
+    return perform(program, 0, true, ms);
+  }
   const resting = player.program?.kind === "flight" && !player.playing && player.t > 0 && player.t < player.program.length;
   perform(program, resting ? player.t : program.length, false, ms);
 }
@@ -292,6 +310,9 @@ function showReadout(at: typeof own): void {
   const readable = !!at && looking();
   $("readout").classList.toggle("nothing", !readable);
   fullButton.hidden = !readable;
+  // On a phone the readout is in the menu, so a beam pointed at is also named on the stage.
+  const pointed = readable && outlined && selected.col <= selected.row;
+  write("chip", pointed ? `${characterName(now.chars[selected.row])} → ${characterName(now.chars[selected.col])}: ${formatWeight(attentionRow(now.trace, at.block, at.head, selected.row)[selected.col])}` : "");
   if (!readable) {
     if (!$("cell").querySelector("p")) $("cell").replaceChildren(element("p", "Pause while a character is looking to read exact weights here."));
     return;
@@ -339,7 +360,12 @@ function drawStage(at: typeof own): void {
     cast = now;
   }
   const { block, head } = at ?? { block: moment.block ?? 0, head: 0 };
-  const scenery = !own
+  stage.headroom = phone.matches ? document.querySelector<HTMLElement>(".surtitle")!.offsetHeight : 0;
+  stage.typing = typing();
+  // While someone types there is only the cast: the text as it stands, before anyone looks.
+  const scenery = stage.typing
+    ? { ...momentAt(flight(now), flight(now).beats[1].end).scenery, lamps: 0, numbers: 0 }
+    : !own
     ? moment.scenery
     : { ...moment.scenery, beams: undefined, hairlines: false, readings: HEAD_COLOURS.map((_, h) => formatWeight(Math.max(...attentionRow(now.trace, block, h, selected.row)))) };
   stage.perform(scenery, { block, head, from: selected.row, to: selected.col, outlined, allBeams, top: scaleTop({ block, head }), oneColour: oneColour.checked });
@@ -350,14 +376,14 @@ function drawStage(at: typeof own): void {
 function placeOverlays(): void {
   if (!stage || !is3D() || !cast) return;
   const holder = $("choices");
-  holder.hidden = !moment.ready || !!own;
+  holder.hidden = !moment.ready || !!own || typing();
   if (!holder.hidden) {
     stage.choiceBoxes().forEach(({ x, y, width, height }, i) =>
       Object.assign((holder.children[i] as HTMLElement).style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` }),
     );
   }
   const sizes = $("sizes");
-  if (!moment.sizes || own || moment.block === undefined) return void (sizes.firstChild && sizes.replaceChildren());
+  if (!moment.sizes || own || typing() || moment.block === undefined) return void (sizes.firstChild && sizes.replaceChildren());
   const { trace } = now;
   const block = moment.block;
   sizes.replaceChildren(
@@ -365,8 +391,10 @@ function placeOverlays(): void {
       const i = now.chars.length - 1 - k;
       const feet = stage!.feetOf(i);
       const before = lengthOf(halfwayOf(trace, block, i)).toFixed(1);
-      const label = element("span", moment.sizes === "both" ? `${before}→${lengthOf(vectorOf(trace, block + 1, i)).toFixed(1)}` : before);
-      Object.assign(label.style, { left: `${feet.x}px`, top: `${feet.y}px`, fontSize: `${Math.min(15, feet.width / 6.4)}px` });
+      // On an upright phone the two numbers go one above the other.
+      const after = () => `${now.tall ? "\n" : ""}→${lengthOf(vectorOf(trace, block + 1, i)).toFixed(1)}`;
+      const label = element("span", moment.sizes === "both" ? before + after() : before);
+      Object.assign(label.style, { left: `${feet.x}px`, top: `${feet.y}px`, fontSize: `${now.tall ? Math.min(12, feet.width / 3.4) : Math.min(15, feet.width / 6.4)}px` });
       return label;
     }),
   );
@@ -528,7 +556,7 @@ function startTour(): void {
   // The tour has a layout of its own, so the heights kept for the show are given up.
   letGo();
   for (const id of ANNOUNCED) $(id).setAttribute("aria-live", "off");
-  perform(flight(prepare(saved, tokenizer.chars)), 0, false);
+  perform(flight(staged(saved)), 0, false);
   stage?.resetView();
   if (is3D()) stage?.rehearse();
   document.querySelector(".stage-frame")!.scrollIntoView({ block: "start", behavior: "instant" });
@@ -577,7 +605,7 @@ function endTour(restore = true): void {
     updateView();
     return draw();
   }
-  const program = flight(was ?? prepare(saved, tokenizer.chars));
+  const program = flight(was ?? staged(saved));
   perform(program, program.length, false);
 }
 
@@ -762,7 +790,7 @@ function ended(): void {
  * shrank, the stage would move, or the browser would have to scroll up near the end of the page.
  */
 const kept = () => [$("main"), document.querySelector<HTMLElement>(".starters")!];
-const keepHeight = (e: HTMLElement) => (e.style.minHeight = `${e.offsetHeight}px`);
+const keepHeight = (e: HTMLElement) => (e.style.minHeight = phone.matches ? "" : `${e.offsetHeight}px`);
 
 /** The visitor changed the layout or the text, so everything may take its natural height again. */
 function letGo(): void {
@@ -778,8 +806,33 @@ function keepLength(): void {
   $("view").addEventListener("change", letGo);
 }
 
+/** The keyboard came or went, or the space above it changed. */
+function fit(): void {
+  fitKeyboard(typing());
+  if (!moment) return;
+  if (typing() && player.playing) player.pause();
+  else draw();
+}
+
+/** A phone has a layout of its own, and an upright one a stage of its own. */
+function reshape(): void {
+  arrange(phone.matches);
+  letGo();
+  if (now && now.tall !== upright.matches) {
+    const { t, playing } = player;
+    perform(flight(staged(now.trace)), t, playing);
+  } else if (moment) draw();
+}
+
 function listen(): void {
   keepLength();
+  listenToMenu();
+  phone.addEventListener("change", reshape);
+  upright.addEventListener("change", reshape);
+  input.addEventListener("focus", fit);
+  input.addEventListener("blur", fit);
+  window.visualViewport?.addEventListener("resize", fit);
+  window.visualViewport?.addEventListener("scroll", fit);
   const TURN = 0.15;
   const click = (id: string, act: () => void) => $(id).addEventListener("click", act);
   click("play", toggle);
@@ -882,7 +935,7 @@ function listen(): void {
 }
 
 /** The show, its list of bars or the tour's card has the focus. */
-const showFocused = () => !!document.activeElement?.closest(".show, #next, #tour");
+const showFocused = () => !!document.activeElement?.closest(".show, .playback, #next, #tour");
 const keysWork = () => showFocused() && canPick();
 /** The stage lights its number keys only while pressing one would do something. */
 function showKeys(): void {
@@ -956,6 +1009,7 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
       bar.hidden = false;
       bar.value = done;
       status(`Loading model and runtime: ${done}%`);
+      showCost(done);
       progress = done;
       // Once everything has arrived, starting the model takes a moment and sends no news.
       if (done < 100) watch();
@@ -965,10 +1019,13 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
     })
     .then(() => {
       trouble();
-      status("Model ready.");
+      // A phone has no row to spare for this: the words beside Run have gone, which says it.
+      status(phone.matches ? "" : "Model ready.");
       loadButton.textContent = "Model loaded";
       $("size").textContent = "Try a starter:";
       download = "";
+      missing = 0;
+      showCost();
       client = next;
       draw();
       return next;
@@ -979,6 +1036,7 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
         loader = loading = undefined; // allow another try
         loadButton.disabled = false;
         status("");
+        showCost();
         trouble(explain(error), () => retry(otherUrl));
       }
       throw new ModelFailure(error.message);
@@ -1000,6 +1058,7 @@ async function runText(text: string): Promise<{ trace: Trace; ms: number }> {
 
 function countCharacters(): void {
   write("count", `${Array.from(input.value).length} / ${MOST_READ}`);
+  document.querySelector(".entry")!.classList.toggle("filled", input.value !== "");
   $("count").title = `Characters. The model reads at most ${MOST_READ}.`;
 }
 
@@ -1015,7 +1074,10 @@ async function refresh(): Promise<void> {
   const encoded = tokenizer.encode(text, MOST_READ);
   countCharacters();
   write("problem", encoded.ok || text === "" ? "" : `${encoded.message}\nThe results below are for the last text it could read.`);
-  if (!encoded.ok || busy) return;
+  if (!encoded.ok || busy) {
+    if (!encoded.ok) playNext = false;
+    return;
+  }
   busy = true;
   try {
     const { trace, ms } = await runText(text);
@@ -1029,12 +1091,36 @@ async function refresh(): Promise<void> {
   if (input.value !== text) await refresh();
 }
 
+/** Beside Run: what tapping it downloads, or how far the download has got. */
+function showCost(done?: number): void {
+  write("cost", done !== undefined ? `Loading ${done}%` : missing ? `${Math.round(missing / 1e6)} MB download` : "");
+  document.querySelector(".entry")!.classList.toggle("loading", done !== undefined);
+}
+
+/** A phone's Run: read the text, put the keyboard away and play the show. */
+function playText(): void {
+  input.blur();
+  firstShow = false;
+  if (!input.value || input.value === now.trace.text) return replay();
+  playNext = true;
+  void refresh();
+}
+
+/** The text changed. A phone does not start a download for that: it waits for Run. */
+function typed(): void {
+  if (!phone.matches || client || loading || !missing) return void refresh();
+  countCharacters();
+  const encoded = tokenizer.encode(input.value, MOST_READ);
+  write("problem", encoded.ok || input.value === "" ? "" : encoded.message);
+}
+
 /** Say on the button whether pressing it downloads anything. */
 async function describeDownload(): Promise<void> {
   await removeOld([model, runtime]);
-  const missing =
+  missing =
     ((await isStored(model)) ? 0 : __MODEL_COMPRESSED__) + ((await isStored(runtime)) ? 0 : __RUNTIME__.compressed);
   if (loading) return;
+  showCost();
   if (missing === 0) {
     loadButton.textContent = "Load model (saved on this device)";
     write("size", "Try a starter (the model is saved on this device):");
@@ -1090,6 +1176,7 @@ async function start(): Promise<void> {
   chooser("scenes", ["Start", ...numbers.map((n) => `Block ${n}`), "The bars"], ["Start", ...numbers, "Next"], goToScene);
   chooser("head", numbers.map((n) => `Head ${n}`), numbers, (head) => explore({ head }));
   listen();
+  arrange(phone.matches);
   wants3D = !still.matches && !phone.matches;
   await describeDownload();
 
@@ -1097,7 +1184,7 @@ async function start(): Promise<void> {
   countCharacters();
   // ?t=12.5 opens the show frozen at that second.
   const asked = new URLSearchParams(location.search).get("t");
-  const program = flight(prepare(saved, tokenizer.chars));
+  const program = flight(staged(saved));
   if (asked && Number.isFinite(Number(asked))) perform(program, Number(asked), false);
   else {
     const play = firstVisit();
@@ -1105,7 +1192,8 @@ async function start(): Promise<void> {
     perform(program, play ? 0 : program.length, play);
   }
   const startButton = $<HTMLButtonElement>("tour-start");
-  startButton.textContent = `Take the tour (${tourMinutes(program)} min)`;
+  startButton.dataset.full = `Take the tour (${tourMinutes(program)} min)`;
+  startButton.textContent = phone.matches ? "Tour" : startButton.dataset.full;
   startButton.disabled = false;
   status("");
 
@@ -1113,14 +1201,19 @@ async function start(): Promise<void> {
     const button = element("button", text.replaceAll("\n", "↵ "));
     button.addEventListener("click", () => {
       input.value = text;
-      void refresh();
+      typed();
     });
+    // The keyboard stays up if it is up.
+    button.addEventListener("mousedown", (e) => e.preventDefault());
     $("starters").append(button);
   }
-  input.addEventListener("input", () => void refresh());
+  input.addEventListener("input", typed);
+  $("run").addEventListener("mousedown", (e) => e.preventDefault());
+  $("run").addEventListener("click", playText);
   loadButton.addEventListener("click", () => void loadModel().then(() => (input.value ? refresh() : undefined), () => {}));
   input.disabled = false;
   loadButton.disabled = false;
+  $<HTMLButtonElement>("run").disabled = false;
 
   // Used by the automated browser test.
   Object.assign(window, {

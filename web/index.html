@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="%BASE_URL%icon.svg" type="image/svg+xml" />
     <title>Inside a GPT</title>
@@ -24,6 +24,7 @@
       <p>A small model trained on Shakespeare reads your text and predicts the <strong>next character</strong>.</p>
       <button id="tour-start" disabled>Take the tour</button>
       <fieldset class="choice" id="view"><legend>View</legend></fieldset>
+      <button id="menu-open" class="quiet phone-only" aria-haspopup="dialog">Menu</button>
     </header>
 
     <noscript><p class="cue-card">This page needs JavaScript to run the model. <a href="https://github.com/ZakkamYashraj/inside-a-gpt#readme">Read what it shows</a>.</p></noscript>
@@ -43,6 +44,8 @@
         <textarea id="text" rows="1" spellcheck="false" autocapitalize="off" disabled></textarea>
         <span id="count"></span>
         <button id="load" disabled>Load model</button>
+        <span id="cost" class="phone-only"></span>
+        <button id="run" class="phone-only" disabled>Run</button>
       </div>
       <div class="starters">
         <span id="status" role="status">Loading the show…</span>
@@ -64,6 +67,7 @@
               <div id="stage" tabindex="0" role="application" aria-label="3D stage. Space plays or pauses. Left and right arrows step through the show. Up and down arrows go through the beams, strongest first. When the bars are up, 1 to 9 and 0 pick a character. Shift with arrows turns the view, plus and minus zoom."></div>
               <div id="choices"></div>
               <div id="sizes" aria-hidden="true"></div>
+              <p id="chip" class="phone-only" aria-live="polite"></p>
             </div>
             <div class="only-2d flat" id="flat">
               <div id="cast"></div>
@@ -163,6 +167,10 @@
           <ol id="next"></ol>
         </section>
       </div>
+      <dialog id="menu" aria-labelledby="menu-title">
+        <div class="menu-head"><h2 id="menu-title">Menu</h2><button id="menu-close" class="quiet">Close</button></div>
+        <div id="menu-body"></div>
+      </dialog>
     </main>
     <section class="cue-card" id="tour" aria-label="Tour" aria-describedby="tour-text" tabindex="-1" hidden>
       <p id="tour-count"></p>
