@@ -644,7 +644,29 @@ function ended(): void {
   void pick(0, true);
 }
 
+/**
+ * During the show the page only ever gets longer, and the row above the stage only taller. If they
+ * shrank, the stage would move, or the browser would have to scroll up near the end of the page.
+ */
+const kept = () => [$("main"), document.querySelector<HTMLElement>(".starters")!];
+const keepHeight = (e: HTMLElement) => (e.style.minHeight = `${e.offsetHeight}px`);
+
+/** The visitor changed the layout or the text, so everything may take its natural height again. */
+function letGo(): void {
+  for (const e of kept()) e.style.minHeight = "";
+  requestAnimationFrame(() => kept().forEach(keepHeight));
+}
+
+function keepLength(): void {
+  const watch = new ResizeObserver((changes) => changes.forEach(({ target }) => keepHeight(target as HTMLElement)));
+  for (const e of kept()) watch.observe(e);
+  addEventListener("resize", letGo);
+  $("more").addEventListener("toggle", letGo);
+  $("view").addEventListener("change", letGo);
+}
+
 function listen(): void {
+  keepLength();
   const TURN = 0.15;
   const click = (id: string, act: () => void) => $(id).addEventListener("click", act);
   click("play", toggle);
@@ -801,6 +823,7 @@ let busy = false;
 async function refresh(): Promise<void> {
   interrupt();
   input.style.height = "";
+  letGo();
   const text = input.value;
   const encoded = tokenizer.encode(text, MOST_READ);
   countCharacters();

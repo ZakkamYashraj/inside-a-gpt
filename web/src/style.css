@@ -30,7 +30,7 @@ textarea { flex: 1 1 14rem; min-width: 0; field-sizing: content; min-height: 2.5
 textarea:placeholder-shown { field-sizing: fixed; height: 2.5rem; white-space: nowrap; overflow: hidden; }
 #count { font: 0.85rem var(--font-value); }
 .starters, #starters { display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; align-items: center; }
-.starters { margin-top: 0.3rem; font-size: 0.85rem; }
+.starters { align-content: start; margin-top: 0.3rem; font-size: 0.85rem; }
 .starters > * { flex: none; max-width: 100%; }
 #starters button { font: 0.85rem var(--font-value); text-transform: none; letter-spacing: 0; background: transparent; padding: 0.15rem 0.6rem; min-height: 1.8rem; }
 /* Where the numbers come from, and how many places are left on stage. Always the same number of rows, whatever they say. */
@@ -57,7 +57,7 @@ progress { position: absolute; inset: auto 0 -0.4rem; display: block; width: 100
 .choice input:focus-visible + span { outline: 3px solid var(--cue); outline-offset: -3px; }
 
 /* ---- Layout ---- */
-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 2rem; }
+main { display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 0 2rem; }
 section, .side { min-width: 0; }
 [data-view="2d"] .only-3d, [data-view="3d"] .only-2d { display: none !important; }
 @media (min-width: 56rem) {
@@ -83,6 +83,8 @@ section, .side { min-width: 0; }
 .front { padding: 0.3rem 0.7rem 0.25rem; border-top: 1px solid #5e4523; font-size: 0.8rem; line-height: 1.35; color: #c9c1b1; }
 #panel { display: grid; min-height: 4.4rem; grid-template-columns: 11.5rem minmax(0, 1fr) 17rem; align-items: center; gap: 0.2rem 1rem; }
 #panel p { margin: 0; }
+/* A font that comes with the page, so it takes the same room on every system. */
+#panel .name { font: 600 1rem/1.15 var(--font-heading); letter-spacing: 0.02em; }
 #panel .strip { width: 100%; height: 3rem; fill: var(--chalk); }
 #panel .middle { fill: #4d463b; }
 #panel .before { fill: #a07c3c; }
@@ -101,6 +103,8 @@ section, .side { min-width: 0; }
 #note { display: flex; flex-wrap: wrap; justify-content: space-between; align-content: start; gap: 0 1rem; margin: 0.15rem 0 0; min-height: 1.35em; }
 #note.unseen { visibility: hidden; }
 [data-view="2d"] #note { min-height: 2.7em; }
+/* Text fonts differ from system to system, and wide ones need a second line. */
+@media (max-width: 80rem) { #note { min-height: 2.7em; } }
 @media (max-width: 60rem) {
   /* As wide as the stage needs, so no dark band is left under it. */
   [data-view="3d"] .stage-frame { height: auto; }
