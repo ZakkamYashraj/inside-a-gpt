@@ -2,7 +2,9 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { max-width: 90rem; margin: 0 auto; padding: 0.5rem 1rem 2rem; background: var(--stage); color: var(--chalk); font: 15px/1.5 var(--font-text); }
+body { max-width: 90rem; margin: 0 auto; padding: 0.5rem 1rem 2rem; background: var(--stage); color: var(--chalk); font: 15px/1.5 var(--font-text);
+  /* Everything that comes and goes during the show has its own space. The browser must not scroll to make up for the rest. */
+  overflow-anchor: none; }
 h1, h2, legend, summary { font-family: var(--font-heading); text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.05; }
 h1 { font-size: 2.2rem; font-weight: 800; margin: 0; color: var(--tungsten); }
 h2 { font-size: 1.5rem; font-weight: 700; margin: 1rem 0 0.4rem; border-bottom: 3px solid var(--curtain); }
@@ -29,10 +31,16 @@ textarea:placeholder-shown { field-sizing: fixed; height: 2.5rem; white-space: n
 #count { font: 0.85rem var(--font-value); }
 .starters, #starters { display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; align-items: center; }
 .starters { margin-top: 0.3rem; font-size: 0.85rem; }
+.starters > * { flex: none; max-width: 100%; }
 #starters button { font: 0.85rem var(--font-value); text-transform: none; letter-spacing: 0; background: transparent; padding: 0.15rem 0.6rem; min-height: 1.8rem; }
-#source { margin-left: auto; padding-left: 0.6rem; border-left: 4px solid var(--tungsten); }
-#hint, #scale-note, #view-note, #offer, .key { font-size: 0.85rem; }
-#view-note { margin: 0.2rem 0; }
+/* Where the numbers come from, and how many places are left on stage. Always the same number of rows, whatever they say. */
+.starters > .facts { display: flex; flex: 1 1 0; justify-content: flex-end; align-items: center; gap: 1rem; min-width: 0; min-height: 1.8rem; }
+#view-note { min-width: 0; line-height: 1.15; }
+#source { flex: none; padding-left: 0.6rem; border-left: 4px solid var(--tungsten); }
+@media (max-width: 77.99rem) { .starters > .facts { flex-basis: 100%; } }
+@media (max-width: 59.99rem) { .starters > #size, .starters > #status { flex: 0 1 100%; } }
+.starters.trouble > .facts { flex-basis: 100%; }
+#hint, #scale-note, #offer, .key { font-size: 0.85rem; }
 /* News about the model takes the place of the words about downloading it, so nothing below moves. */
 #status:empty, #status:not(:empty) + #size { display: none; }
 .entry { position: relative; }
@@ -73,7 +81,7 @@ section, .side { min-width: 0; }
 #sizes span { position: absolute; translate: -50% 0.15em; white-space: nowrap; font-family: var(--font-value); font-weight: 600; color: var(--chalk); }
 
 .front { padding: 0.3rem 0.7rem 0.25rem; border-top: 1px solid #5e4523; font-size: 0.8rem; line-height: 1.35; color: #c9c1b1; }
-#panel { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr) 17rem; align-items: center; gap: 0.2rem 1rem; }
+#panel { display: grid; min-height: 4.4rem; grid-template-columns: 11.5rem minmax(0, 1fr) 17rem; align-items: center; gap: 0.2rem 1rem; }
 #panel p { margin: 0; }
 #panel .strip { width: 100%; height: 3rem; fill: var(--chalk); }
 #panel .middle { fill: #4d463b; }
@@ -92,6 +100,7 @@ section, .side { min-width: 0; }
 .growth .now .column { background: var(--tungsten); }
 #note { display: flex; flex-wrap: wrap; justify-content: space-between; align-content: start; gap: 0 1rem; margin: 0.15rem 0 0; min-height: 1.35em; }
 #note.unseen { visibility: hidden; }
+[data-view="2d"] #note { min-height: 2.7em; }
 @media (max-width: 60rem) {
   /* As wide as the stage needs, so no dark band is left under it. */
   [data-view="3d"] .stage-frame { height: auto; }
@@ -102,18 +111,29 @@ section, .side { min-width: 0; }
   #note { min-height: 2.7em; }
 }
 @media (max-width: 34rem) {
+  /* The words about the download take two lines here, and what replaces them only one. */
+  .starters > #size, .starters > #status { min-height: 3em; }
+  /* A long caption takes two lines under the scene's name. */
+  .surtitle { min-height: 5.4rem; align-content: center; }
+  .flat.flat #next { font-size: 0.85rem; }
+  .flat.flat #next button, .flat.flat #next .rest { grid-template-columns: 8rem 1fr 4rem !important; }
+  [data-view] .about.about { min-height: 11rem; align-content: start; }
+  /* The button gets shorter once the model is loaded, and must not move up beside the count. */
+  #load { flex-basis: 100%; }
   #panel { grid-template-columns: minmax(0, 1fr); }
   #panel .strip { grid-row: auto; }
   .growth { border: 0; padding: 0; }
-  #note { min-height: 4.05em; }
+  [data-view] #note { min-height: 4.05em; }
 }
 
 /* ---- The same show on the map ---- */
-.flat { padding: 0.5rem 0.7rem; }
-.flat[data-mode="cast"] #map-side, .flat[data-mode="bars"] #map-side, .flat[data-mode="bars"] #cast { display: none; }
-#cast { font: 700 1.1rem/1.5 var(--font-value); max-height: 9rem; overflow: auto; position: relative; }
-[data-mode="map"] #cast { display: none; }
-.flat[data-mode="bars"] #next { font-size: 0.95rem; }
+/* The text, the map and the bars lie on top of each other, so the picture is as tall as the tallest of them all along. */
+.flat { display: grid; padding: 0.5rem 0.7rem; }
+.flat > * { grid-area: 1 / 1; min-width: 0; }
+.flat:not([data-mode="cast"]) #cast, .flat:not([data-mode="map"]) #map-side, #next-side.elsewhere { visibility: hidden; }
+#map-side .bar-row { min-height: 2.2rem; }
+#cast { font: 700 1.1rem/1.5 var(--font-value); max-height: 20rem; overflow: auto; position: relative; }
+.flat #next { display: flex; flex-direction: column; justify-content: space-evenly; font-size: 0.95rem; }
 .flat[data-mode="bars"] #next button, .flat[data-mode="bars"] #next .rest { grid-template-columns: 10rem 1fr 4.5rem; }
 .axis { font-size: 0.85rem; margin: 0.2rem 0; }
 .map { display: flex; align-items: flex-start; gap: 4px; }
@@ -124,7 +144,9 @@ section, .side { min-width: 0; }
 
 /* ---- Under the stage ---- */
 #scenes { margin-left: auto; }
-.about { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; margin-top: 0.5rem; min-height: 4.4rem; }
+.about { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; margin-top: 0.5rem; min-height: 4.6rem; }
+[data-view="2d"] .about { min-height: 5.8rem; }
+@media (max-width: 60rem) { .about { min-height: 6.2rem; } }
 .about > div { flex: 1 1 18rem; min-width: 0; }
 .about p { margin: 0; }
 #character { font: 700 1.5rem/1.2 var(--font-heading); letter-spacing: 0.02em; color: var(--tungsten); }
@@ -151,6 +173,13 @@ summary { cursor: pointer; font-size: 1.05rem; font-weight: 600; letter-spacing:
 
 /* ---- Details ---- */
 .readout { margin-top: 0.6rem; }
+@media (max-width: 55.99rem) {
+  .readout { min-height: 11.2rem; }
+  /* On the map, the bars have their own scene. */
+  [data-view="2d"] #next-side { display: none; }
+}
+/* As tall as the list, also while there is none. */
+#next-side { min-height: 20rem; }
 .readout.nothing { border-color: #6b655a; }
 .readout button { margin-top: 0.5rem; }
 .readout dl { display: grid; grid-template-columns: auto 1fr; gap: 0.2rem 0.8rem; margin: 0; align-items: baseline; }
@@ -172,4 +201,4 @@ summary { cursor: pointer; font-size: 1.05rem; font-weight: 600; letter-spacing:
 #next .rest .fill { background: #8a8375; }
 #next .rest { border-top: 1px solid #6b655a; margin-top: 3px; padding-top: 5px; }
 #next .p { text-align: right; }
-@media (pointer: coarse) { #next button { min-height: 2.5rem; } }
+@media (pointer: coarse) { #next button { min-height: 2.5rem; } #next-side { min-height: 31rem; } }

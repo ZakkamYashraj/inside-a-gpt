@@ -271,8 +271,15 @@ describe("the flight", () => {
     }
   });
 
-  it("keeps one seat throughout with reduced motion", () => {
-    for (const { end } of show.beats) expect(momentAt(show, end, true).scenery.camera).toEqual({ at: at(0).scenery.camera.at, move: 1 });
+  it("keeps one seat with reduced motion, and cuts to the bars", () => {
+    for (const { end, part } of show.beats) expect(momentAt(show, end, true).scenery.camera).toEqual({ at: (part === "bars" ? at(end) : at(0)).scenery.camera.at, move: 1 });
+  });
+
+  it("ends close to the bars, with the back rows out of the way", () => {
+    const { camera, sunk } = at(show.length).scenery;
+    expect(camera).toMatchObject({ at: { frame: "bars" }, move: 1 });
+    expect(sunk).toBe(1);
+    for (const { part, end } of show.beats) if (part !== "bars") expect(at(end).scenery.sunk ?? 0).toBe(0);
   });
 });
 
@@ -287,11 +294,17 @@ describe("the repeat after a pick", async () => {
 
   it("keeps the set still and the rows as they were", () => {
     expect(after.rows).toEqual([17, 17]);
-    const show = repeat(after, p, 0);
-    for (let t = 0; t <= show.length; t += 0.05) {
-      const { scenery } = momentAt(show, t);
-      expect(scenery.set).toEqual({ act: "finale", change: 1 });
-      expect(scenery.camera.move).toBe(1);
+    for (const quick of [false, true]) {
+      const show = repeat(after, p, 0, quick, quick);
+      for (let t = 0; t <= show.length; t += 0.05) {
+        const { scenery, beat } = momentAt(show, t);
+        expect(scenery.set).toEqual({ act: "finale", change: 1 });
+        // The camera holds still over the six blocks, and all through a quick repeat.
+        if (quick || beat.part === "again") expect(scenery.camera.move).toBe(1);
+        // Everyone is back on stage while beams are drawn.
+        if (beat.part === "again") expect(scenery.sunk ?? 0).toBe(0);
+        if (quick) expect(scenery.sunk).toBe(1);
+      }
     }
   });
 

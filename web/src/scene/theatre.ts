@@ -46,10 +46,12 @@ export class Theatre {
     }
   }
 
-  place({ act, was = act, change }: SetChange, open: number, turn: number, rise: number): void {
+  /** `sunk` lowers the steps behind the first `kept` rows by this much. */
+  place({ act, was = act, change }: SetChange, open: number, turn: number, rise: number, sunk: number, kept: number): void {
     for (const object of this.group.children) object.visible = false;
     // The floor and walls differ too little to be seen changing, so they change at once, halfway.
     for (const object of this.groundOf(change < 0.5 ? was : act)) object.visible = true;
+    for (const [name, object] of this.grounds) if (name.startsWith("platforms")) object.children.forEach((step, i) => step.position.setY(i + 1 >= kept ? -sunk : 0));
     const coming = this.piecesOf(act);
     const leaving = change < 1 ? this.piecesOf(was).filter((piece) => !coming.includes(piece)) : [];
     const staying = was === act || change === 1 ? coming : this.piecesOf(was);

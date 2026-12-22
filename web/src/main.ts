@@ -113,7 +113,7 @@ function perform(program: Program, t: number, play: boolean, ms?: number): void 
   write(
     "source",
     now.trace.source === "saved"
-      ? "Saved run from the real model (computed in advance with PyTorch)"
+      ? "Saved run from the real model"
       : `Live run in your browser${ms === undefined ? "" : ` (${ms.toFixed(0)} ms)`}`,
   );
   const tiles = () =>
@@ -370,11 +370,12 @@ function updateView(): void {
     "view-note",
     stageProblem ||
       (long
-        ? `The 3D stage holds up to ${MOST_CHARACTERS} characters, so the show goes on in 2D. Nothing was cut.`
+        ? `Past ${MOST_CHARACTERS} characters the show goes on in 2D. Nothing was cut.`
         : wants3D && length >= NEARLY_FULL
-          ? `${left ? `${left} place${left === 1 ? "" : "s"} left` : "No places left"} on the 3D stage. After that the show goes on in 2D.`
+          ? `${left ? `${left} place${left === 1 ? "" : "s"} left` : "No places left"} on the 3D stage, then the show goes on in 2D.`
           : ""),
   );
+  document.querySelector(".starters")!.classList.toggle("trouble", !!stageProblem);
   placeDetails();
   if (next === "3d" && !stage) void loadStage();
 }
@@ -451,7 +452,7 @@ let heatmapOf: Prepared | undefined;
 function placeNext(inPicture: boolean): void {
   const home = inPicture ? $("flat") : $("next-side");
   if ($("next").parentElement !== home) home.append($("next"));
-  $("next-side").hidden = inPicture;
+  $("next-side").classList.toggle("elsewhere", inPicture);
 }
 
 function showZoomControls(): void {
@@ -588,7 +589,10 @@ async function pick(i: number, auto = false): Promise<void> {
     const { trace, ms } = await afterPick(before.trace, before.bars.best[i].id, char, text);
     if (mine !== turn) return;
     picking = false;
+    // The box grows while someone types, never by itself during the show.
+    input.style.height = `${input.offsetHeight}px`;
     input.value = text;
+    input.scrollTop = input.scrollHeight;
     countCharacters();
     write("problem", "");
     perform(repeat(joined(trace, before), before, i, auto, auto && finishing!.made > 1), 0, true, ms);
@@ -796,6 +800,7 @@ function countCharacters(): void {
 let busy = false;
 async function refresh(): Promise<void> {
   interrupt();
+  input.style.height = "";
   const text = input.value;
   const encoded = tokenizer.encode(text, MOST_READ);
   countCharacters();

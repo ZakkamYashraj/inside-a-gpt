@@ -43,6 +43,11 @@ export function extendRows(rows: number[]): number[] {
   return last < LONGEST_ROW ? [...rows.slice(0, -1), last + 1] : [...rows, 1];
 }
 
+/** So many of the last characters stay on stage with the bars, at least. */
+export const LAST_FEW = 4;
+/** How many rows that takes. The rows behind them make way for the bars. */
+export const rowsKept = (rows: number[]) => (rows.length === 1 || rows.at(-1)! >= LAST_FEW ? 1 : 2);
+
 export interface Layout {
   rows: number[];
   /** Widest row, in stage units. */

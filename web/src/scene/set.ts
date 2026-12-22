@@ -122,20 +122,20 @@ export function frontEdge(d: Dimensions): THREE.Object3D {
 
 /** One stepped platform per row behind the first, each with a thin edge so the step can be seen. */
 export function platforms(layout: Layout, d: Dimensions): THREE.Object3D {
+  // One child for each step, the front one first, so that each can sink by itself.
   const group = new THREE.Group();
-  const solid: THREE.BufferGeometry[] = [];
-  const edges: THREE.BufferGeometry[] = [];
+  const [solid, edge] = [DARK, "#2b2219"].map((color) => new THREE.MeshBasicMaterial({ color }));
   const width = layout.width + 2.4;
   for (let step = 1; step < layout.rows.length; step++) {
     const y = step * ROW.up;
     const front = -step * ROW.back + PLATFORM_FRONT;
     const depth = front - d.back;
-    solid.push(box(width, ROW.up, depth, 0, y - ROW.up / 2, front - depth / 2));
-    edges.push(box(width, 0.06, 0.05, 0, y - 0.03, front + 0.01));
-  }
-  if (solid.length) {
-    group.add(new THREE.Mesh(mergeGeometries(solid), new THREE.MeshBasicMaterial({ color: DARK })));
-    group.add(new THREE.Mesh(mergeGeometries(edges), new THREE.MeshBasicMaterial({ color: "#2b2219" })));
+    group.add(
+      new THREE.Group().add(
+        new THREE.Mesh(box(width, ROW.up, depth, 0, y - ROW.up / 2, front - depth / 2), solid),
+        new THREE.Mesh(box(width, 0.06, 0.05, 0, y - 0.03, front + 0.01), edge),
+      ),
+    );
   }
   return group;
 }

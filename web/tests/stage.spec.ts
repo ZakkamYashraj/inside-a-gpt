@@ -433,7 +433,7 @@ test("texts over 64 characters stay in 2D, uncut, and shorter ones come back", a
   await page.fill("#text", text.slice(0, 65));
   await expect.poll(shown, { timeout: 60_000 }).toBe(text.slice(0, 65));
   await expect(page.locator("#flat")).toBeVisible();
-  await expect(page.locator("#view-note")).toHaveText("The 3D stage holds up to 64 characters, so the show goes on in 2D. Nothing was cut.");
+  await expect(page.locator("#view-note")).toHaveText("Past 64 characters the show goes on in 2D. Nothing was cut.");
   await page.fill("#text", text.slice(0, 64));
   await expect.poll(shown, { timeout: 60_000 }).toBe(text.slice(0, 64));
   await expect(page.locator("#stage")).toBeVisible();

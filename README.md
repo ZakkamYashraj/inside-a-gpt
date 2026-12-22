@@ -4,8 +4,8 @@ A website that shows what happens inside a small GPT as it predicts the **next c
 You type some text, a model with 10.7 million parameters trained on Shakespeare runs in your
 browser, and every number you see comes from that run.
 
-**Current state:** one attention block at a time, as a 3D stage or a 2D map. The flight through all
-six blocks is not built yet.
+**Current state:** a 25-second flight through all six blocks, ending at the ten likeliest next
+characters. Pick one, and the model reads the longer text. A guided tour is still to come.
 The plan is in [PLAN.md](PLAN.md).
 
 ## What you can do today
@@ -14,9 +14,12 @@ The plan is in [PLAN.md](PLAN.md).
 - Type your own text. The model then downloads (about 24 MB, compressed download) and runs on
   your own device. Your text is not sent anywhere. The browser keeps the download, so a
   later visit does not fetch it again.
+- Watch the flight, or go through it step by step. Then pick the next character, or let the page
+  finish the word with the model's top choices. The first pick is a saved run; after that the
+  model downloads.
 - See where each character looks, for any block and head, on a 3D stage: characters are tiles,
   and beams of light run from one character to the ones it looks at. A beam's brightness is
-  linear in the real weight. Turn, zoom, play through the text, and point at anything for its value.
+  linear in the real weight. Turn, zoom, and point at anything for its value.
 - Switch to a 2D heatmap of the same text, character, block and head. Phones and devices set to
   reduce motion start there, and download the 3D code (about 145 kB compressed) only if you switch.
   The stage holds up to 64 characters; longer text is shown in 2D.

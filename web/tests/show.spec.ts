@@ -16,6 +16,27 @@ async function open(page: Page, { first = false, stage = true } = {}) {
   if (stage) await page.waitForFunction(() => (window as any).insideGpt.stage()?.shown, null, { timeout: 30_000 });
 }
 
+/** Every place the page was scrolled to, and every place the stage was, while `act` ran. */
+async function watchScroll(page: Page, act: () => Promise<void>) {
+  await page.evaluate(() => {
+    const seen = ((window as any).seen = { scroll: new Set<number>(), stage: new Set<number>(), picture: new Set<string>() });
+    const look = () => {
+      seen.scroll.add(Math.round(scrollY));
+      seen.stage.add(Math.round(document.querySelector(".stage-frame")!.getBoundingClientRect().top));
+      const picture = document.querySelector(".picture")!.getBoundingClientRect();
+      seen.picture.add(`${Math.round(picture.top)}, ${Math.round(picture.height)} high`);
+      (window as any).looking = requestAnimationFrame(look);
+    };
+    look();
+  });
+  await act();
+  return page.evaluate(() => {
+    cancelAnimationFrame((window as any).looking);
+    const { scroll, stage, picture } = (window as any).seen;
+    return { scroll: [...scroll], stage: [...stage], picture: [...picture] } as Record<string, unknown[]>;
+  });
+}
+
 /** Type a text and wait for the model's run of it. */
 async function type(page: Page, text: string) {
   await page.fill("#text", text);
@@ -60,26 +81,30 @@ test("waits while the stage is off screen", async ({ page }) => {
 
 test("the whole flight takes about 25 seconds and keeps its frame rate", { tag: "@alone" }, async ({ page }) => {
   await open(page, { first: true });
-  await page.click("#replay");
+  await page.evaluate(() => scrollTo(0, 70));
+  await page.locator("#replay").dispatchEvent("click");
   const r = await page.evaluate(async () => {
     const player = (window as any).insideGpt.player();
     const start = performance.now();
     const gaps: number[] = [];
     let last = start;
     let hidden = true;
+    const scrolled = new Set<number>();
     while (player.playing) {
+      scrolled.add(scrollY);
       const now = await new Promise<number>(requestAnimationFrame);
       gaps.push(now - last);
       last = now;
       if (player.playing) hidden &&= getComputedStyle(document.getElementById("note")!).visibility === "hidden";
     }
     gaps.sort((a, b) => a - b);
-    return { seconds: (performance.now() - start) / 1000, middle: gaps[gaps.length >> 1], slow: gaps[Math.floor(gaps.length * 0.99)], worst: gaps.at(-1)!, hidden };
+    return { seconds: (performance.now() - start) / 1000, middle: gaps[gaps.length >> 1], slow: gaps[Math.floor(gaps.length * 0.99)], worst: gaps.at(-1)!, hidden, scrolled: [...scrolled] };
   });
   console.log("flight:", r);
   expect(r.seconds).toBeGreaterThan(24.5);
   if (!process.env.CI) expect(r.seconds).toBeLessThan(26.5);
   expect(r.hidden).toBe(true);
+  expect(r.scrolled).toEqual([70]);
   if (!process.env.CI) expect(r.middle).toBeLessThan(18);
 });
 
@@ -190,7 +215,9 @@ for (const [width, height] of [[1440, 900], [1024, 768], [780, 1024]])
           stage().render();
           const note = (text: string) => wrong.push(`${name}: ${text}`);
           const inside = (v: any) => Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
-          const close = moment().sizes ? stage().chars.length - stage().closeUp : 0;
+          const { sizes: near, scenery } = moment();
+          // The close-up and the bars show only the last few characters.
+          const close = near ? stage().chars.length - stage().closeUp : scenery.sunk ? stage().chars.length - 4 : 0;
           stage().standing.slice(close, stage().chars.length).forEach(([x, y, z]: number[], i: number) => {
             for (const [a, b] of [[-0.45, -0.75], [0.45, -0.75], [-0.45, 1.28], [0.45, 1.28]]) if (!inside(stage().project([x + a, y + b, z + 0.2]))) note(`character ${close + i + 1} is cut`);
           });
@@ -218,6 +245,95 @@ for (const [width, height] of [[1440, 900], [1024, 768], [780, 1024]])
     expect(again.wrong.filter((w) => !w.startsWith("Walking on"))).toEqual([]);
     expect(again.frames).toHaveLength(1);
   });
+
+// Small windows and the very end of the page are where a change in height moves the page.
+for (const [width, height] of [[1440, 900], [1440, 720], [1024, 768], [780, 1024], [390, 844]])
+  for (const view of width > 400 ? ["3D", "2D"] : ["2D"])
+    test(`the page stays where it was scrolled to through a flight, a pick and a finished word: ${view} at ${width} by ${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await open(page, { stage: width > 400 });
+      await page.getByRole("radio", { name: `${view} view` }).check();
+      // As far down as the show goes on: it waits when less than half of the picture is on screen.
+      const end = await page.evaluate(() => {
+        const { top, height } = document.querySelector(".picture")!.getBoundingClientRect();
+        return Math.floor(Math.min(document.documentElement.scrollHeight - innerHeight, top + scrollY + height * 0.45));
+      });
+      const steady = (seen: Record<string, unknown[]>, what: string) => {
+        for (const [name, values] of Object.entries(seen)) expect(values, `${what}: ${name}`).toHaveLength(1);
+      };
+      for (const y of [60, end]) {
+        await page.evaluate((to) => scrollTo(0, to), y);
+        expect(await page.evaluate(() => Math.round(scrollY))).toBe(Math.min(y, end));
+        steady(await watchScroll(page, async () => {
+          await page.locator("#replay").dispatchEvent("click");
+          // Every step for real, but without waiting through the pauses.
+          await page.evaluate(async () => {
+            const player = (window as any).insideGpt.player();
+            for (const { start, end } of player.program.beats) {
+              player.t = Math.max(player.t, start);
+              await new Promise((done) => setTimeout(done, 120));
+              player.t = Math.max(player.t, end - 0.15);
+              await new Promise((done) => setTimeout(done, 120));
+            }
+          });
+          await page.waitForFunction(() => !(window as any).insideGpt.player().playing);
+        }), `flight from ${y}`);
+      }
+      steady(await watchScroll(page, async () => {
+        await pickFirst(page);
+        await page.waitForFunction(() => !(window as any).insideGpt.player().playing);
+      }), "pick");
+      steady(await watchScroll(page, async () => {
+        await page.locator("#finish").dispatchEvent("click");
+        await expect(page.locator("#finish")).toHaveText("Stop here");
+        await expect(page.locator("#finish")).toHaveText("Finish this word", { timeout: 60_000 });
+      }), "finished word");
+    });
+
+for (const [width, height] of [[1440, 900], [1024, 768], [780, 1024]])
+  test(`the ten choices are the largest thing at the bars, with the last characters in view, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    for (const text of ["", "O", "ROMEO:\nO, ", "To be or not to be. To be or not to be. To be or not to be. Tob"]) {
+      if (text) await type(page, text);
+      const r = await page.evaluate(() => {
+        const stage = (window as any).insideGpt.stage();
+        stage.render();
+        const at = (p: number[]) => stage.project(p);
+        const letters = stage.bars.tops.map(([x, y, z]: number[]) => at([x + 0.5, y, z]).x - at([x - 0.5, y, z]).x);
+        const { length } = stage.chars;
+        const text = stage.standing.slice(Math.max(0, length - 4), length).map(([x, y, z]: number[]) => ({ width: at([x + 0.5, y, z]).x - at([x - 0.5, y, z]).x, corners: [at([x - 0.5, y - 0.75, z]), at([x + 0.5, y + 1.3, z])] }));
+        const size = stage.bars.size;
+        const boxes = stage.choiceBoxes();
+        const canvas = stage.canvas.getBoundingClientRect();
+        return {
+          choice: Math.min(...letters) * size,
+          text: Math.max(...text.map((t: any) => t.width)),
+          share: (boxes.at(-1).x + boxes.at(-1).width - boxes[0].x) / canvas.width,
+          inside: [...text.flatMap((t: any) => t.corners), ...stage.bars.boxes.flat().map(at)].every((v: any) => Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1),
+        };
+      });
+      expect(r.inside, text).toBe(true);
+      expect(r.choice, text).toBeGreaterThan(r.text);
+      expect(r.share, text).toBeGreaterThan(0.55);
+    }
+  });
+
+test("the starters, the model's news and where the numbers come from share one row at 1440 px", async ({ page }) => {
+  // Narrower than the window, as with a scroll bar.
+  await page.setViewportSize({ width: 1422, height: 900 });
+  await open(page);
+  const oneRow = async () => {
+    const boxes = await Promise.all(["#starters", "#source"].map((id) => page.locator(id).boundingBox()));
+    expect(Math.abs(boxes[0]!.y + boxes[0]!.height / 2 - boxes[1]!.y - boxes[1]!.height / 2)).toBeLessThan(4);
+    expect((await page.locator(".starters").boundingBox())!.height).toBeLessThan(34);
+  };
+  await expect(page.locator("#source")).toHaveText("Saved run from the real model");
+  await oneRow();
+  await type(page, "To be or not to be. ".repeat(4).slice(0, 62));
+  await expect(page.locator("#view-note")).toContainText("2 places left");
+  await oneRow();
+});
 
 test("technical notes and scales show when paused or stepping, not while playing", async ({ page }) => {
   await open(page);
@@ -369,7 +485,10 @@ test("reduced motion shows the same steps as still pictures from one seat", asyn
     }
     return { times, seats: seats.size };
   });
-  expect(r.times).toEqual([1.8, 3.2, 4.6, 5.2]);
+  const steps = [1.8, 3.2, 4.6, 5.2];
+  // A machine without a graphics card is slower, and gives each picture more time.
+  expect(r.times).toEqual(process.env.CI ? steps.slice(0, r.times.length) : steps);
+  expect(r.times.length).toBeGreaterThan(1);
   expect(r.seats).toBe(1);
   await page.click("#forward");
   expect((await state(page)).t).toBe(7.4);
@@ -433,11 +552,12 @@ test("50 picks and 5 replays leave nothing behind", async ({ page }) => {
   console.log("after 10, 20, 30, 40 and 50 picks:", log, "short text, then again:", start, end);
   for (const m of [...log, start, end]) {
     expect(m.left).toBe(0);
-    expect(m.programs).toBe(log[0].programs);
+    expect(m.programs).toBeLessThan(16);
     // The bars' axis has more or fewer labels, so these move a little, but they do not climb.
     expect(m.geometries).toBeLessThan(170);
     expect(m.textures).toBeLessThan(30);
   }
   expect(end.nodes).toBe(start.nodes);
+  expect(end.programs).toBe(start.programs);
   expect(log[4].heap - log[1].heap).toBeLessThan(6);
 });

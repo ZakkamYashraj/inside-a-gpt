@@ -273,6 +273,9 @@ blocks at 0.4 each, bars 1.4.
   the data shows, never why. One that comes back starts with "Again". Feed-forward is "each character updates on its own"; its technical
   name appears only in the panel.
 - **Head shown:** the one with the strongest single beam from the lead. The screen says so.
+- **Finale:** the back rows sink, so the bars stand just behind the last row and the camera comes
+  close. The ten choices are the largest thing on screen, with the last characters in front. In a
+  5 s repeat everyone comes back up for the six blocks.
 - **Beams** grow in length, never in brightness. Repeats cut between beams, with no cross-fade and
   fewer than three flashes per second.
 - **Acts** differ in set, camera and entrance, never in colour, which already means "head".
@@ -283,7 +286,8 @@ blocks at 0.4 each, bars 1.4.
   The first gets the 5 s repeat and later ones about 1.5 s.
 - **Automatic flight:** once per visit, only while the stage is on screen and the tab is active.
   Skip is visible from the first frame.
-- **Reduced motion:** the same beats as still pictures with a fixed camera.
+- **Reduced motion:** the same beats as still pictures, from one seat for the show and one for
+  the bars.
 - **Limits:** past 64 characters the show continues in 2D. At 256, picking stops. Both say why.
 - **Brighten**, in 3D, scales to the selected character's strongest beam, and is offered when that
   is under 0.25. Rows keep their line breaks when a character joins.

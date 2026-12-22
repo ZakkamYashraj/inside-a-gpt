@@ -132,6 +132,8 @@ export class Heatmap {
 
   private layout(): void {
     if (!this.scroller.parentElement!.clientWidth) return; // hidden
+    // The same room for any text, so the page does not move as one grows.
+    this.scroller.parentElement!.style.minHeight = `${this.available() + 2}px`;
     this.cell = this.zoomed ? Math.max(ZOOMED, this.fitCell()) : this.fitCell();
     this.margin = this.cell >= LETTERS_FROM ? 18 : 28;
     const total = Math.ceil(this.margin + this.cell * this.length);

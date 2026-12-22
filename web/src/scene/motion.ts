@@ -52,6 +52,8 @@ const SEATS: Seat[] = [
   { turn: 0, lift: 0.1, frame: "cast" },
 ];
 const FRONT = SEATS[0];
+/** Close to the ten choices, with the last few characters in front of them. */
+const FINALE: Seat = { turn: 0, lift: 0.1, frame: "bars" };
 
 function compose(parts: [Part, number, number, string][]): { beats: Beat[]; length: number } {
   let end = 0;
@@ -182,7 +184,7 @@ function entering(rows: number[], t: number): number[] {
   );
 }
 
-/** `fixed` is for reduced motion: one seat for the whole show. */
+/** `fixed` is for reduced motion: one seat for the show and one for the bars, with a cut between them. */
 export function momentAt(program: Program, time: number, fixed = false): Moment {
   const { now, before, beats, auto, picked } = program;
   const { steps, blocks, chars, lead, bars } = now;
@@ -213,7 +215,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
     numbers: 1,
     quiet: true,
     ...changes,
-    ...(fixed && { camera: { at: FRONT, move: 1 } }),
+    ...(fixed && { camera: { at: changes.camera?.at === FINALE ? FINALE : FRONT, move: 1 } }),
   });
   const base = { beat, looking: false, notes: [] as string[], stageNotes: [] as string[], ready: false };
 
@@ -252,7 +254,13 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
           strips: { each: each.map(raise), top },
           ...(first
             ? { camera: { was: FRONT, at: { ...FRONT, frame: "rows" }, move: ease(u, 0, 0.5) } }
-            : { lamps: ease(u, 0.1, 0.4), numbers: 0, bars: { of: "before", in: 1 - ease(u, 0, 0.3), rise: 1, dim: true } }),
+            : {
+                camera: { was: FINALE, at: FRONT, move: ease(u, 0, 0.35) },
+                sunk: 1 - ease(u, 0, 0.3),
+                lamps: ease(u, 0.1, 0.4),
+                numbers: 0,
+                bars: { of: "before", in: 1 - ease(u, 0, 0.3), rise: 1, dim: true },
+              }),
         }),
         panel: { ...panel(0), values: raise(fine), top: risen ? fineTop : undefined, fresh: !first },
       };
@@ -390,6 +398,8 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
         stageNotes: ["Dim bars: the run before this pick.", "The strips are from that run too."],
         scenery: scenery({
           strips: { each: steps[6].each, top: before!.steps[6].top },
+          camera: { at: FINALE, move: 1 },
+          sunk: 1,
           lamps: 0,
           numbers: 0,
           bars: { of: "before", in: quick ? 1 - ease(u, 0.3, 0.6) : 1, rise: 1, dim: true },
@@ -422,6 +432,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
       const [change, from, to] = first ? [0.5, 0.7, 1.5] : program.kind === "repeat" ? [0.3, 0.3, 0.8] : [0.2, 0.2, 0.55];
       const rise = ease(u, from, to);
       const ready = rise === 1;
+      const quick = program.kind === "quick";
       const full = chars.length >= MOST_READ;
       const best = bars.best[0];
       return {
@@ -435,9 +446,11 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
         },
         notes: [ready ? "Each bar is the chance the model gives each character." : "The bars grow to their values.", ...(program.kind === "quick" ? ["All six blocks ran for this character too."] : [])],
         scenery: scenery({
-          ...(first && { set: { was: 6, act: home, change: ease(u, 0, change) }, camera: { was: SEATS[5], at: FRONT, move: ease(u, 0, change) } }),
+          ...(first && { set: { was: 6, act: home, change: ease(u, 0, change) } }),
+          camera: quick ? { at: FINALE, move: 1 } : { was: first ? SEATS[5] : FRONT, at: FINALE, move: ease(u, 0, change) },
+          sunk: quick ? 1 : ease(u, 0, change),
           strips: { each: steps[6].each, top: steps[6].top },
-          lamps: program.kind === "quick" ? 0 : 1 - ease(u, 0, change),
+          lamps: quick ? 0 : 1 - ease(u, 0, change),
           numbers: 0,
           bars: { of: "now", in: ease(u, change / 5, change + 0.1), rise, dim: false },
           dimmed: rise > 0,

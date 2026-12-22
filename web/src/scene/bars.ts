@@ -2,15 +2,16 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Theme } from "../theme";
-import { ROW, TILE, type Layout, type Point } from "./layout";
+import { ROW, TILE, type Point } from "./layout";
 import { box, canvasTexture, type Dimensions } from "./set";
 import { shortPercent, type finaleBars } from "./show";
 
 /** Dark and thin, because it is not a choice. */
 const REST = "#454037";
-const WIDTH = 1.34;
-const REST_WIDTH = 0.62;
-const LABEL = { width: 1.8, height: 1.05 };
+/** Room for the bars and whoever stands on them, in steps from bar to bar. More where the picture is less wide. */
+const tall = (aspect: number) => Math.min(4.2, Math.max(2.4, 13.2 / aspect - 1.9));
+/** The widest step from bar to bar. A short text has a narrower stage. */
+const STEP = 1.9;
 
 export interface Bars {
   group: THREE.Group;
@@ -20,29 +21,37 @@ export interface Bars {
   tops: Point[];
   /** Each bar's height as drawn, and the height of the whole axis. "Everything else" is last. */
   heights: number[];
+  /** How large the ten characters are, next to those of the text. */
+  size: number;
   full: number;
   /** Around each choice: its character, bar and label. Opposite corners. */
   boxes: [Point, Point][];
+  /** Around all of it, words included. Opposite corners. */
+  frame: [Point, Point];
 }
 
-/** `crowd` is the ten characters, standing on the full bars. It rides up on them. */
-export function buildBars({ best, rest, others, axis }: ReturnType<typeof finaleBars>, layout: Layout, d: Dimensions, theme: Theme, crowd: (tops: Point[]) => THREE.Object3D): Bars {
+/** `crowd` is the ten characters, in the given size, standing on the full bars. It rides up on them. `kept` rows of text stay in front. `aspect` is the picture's width over its height. */
+export function buildBars({ best, rest, others, axis }: ReturnType<typeof finaleBars>, kept: number, aspect: number, d: Dimensions, theme: Theme, crowd: (tops: Point[], size: number) => THREE.Object3D): Bars {
   const group = new THREE.Group();
   const standing = new THREE.Group();
   /** Values are written only once the bars have reached them. */
   const written = new THREE.Group();
   const shaded: THREE.MeshBasicMaterial[] = [];
   group.add(standing, written);
-  const back = layout.rows.length - 1;
-  // They stand on their own platform, behind and above the last row.
-  const floor = back * ROW.up + ROW.plinth + TILE.height + 0.75;
-  const z = d.back + 1.3;
   const all = [...best.map((b) => b.p), rest];
-  // As tall as fits, with room for whoever stands on the tallest bar.
-  const room = d.top - floor - 0.45;
-  const full = Math.min(room, (room - TILE.height) / (Math.max(...all) / axis));
+  const step = Math.min(STEP, (d.half * 2 - 1.6) / (all.length + 0.6));
+  // The choices are larger than the characters of the text.
+  const size = 0.78 * step;
+  const [WIDTH, REST_WIDTH] = [0.84 * step, 0.4 * step];
+  const LABEL = { width: 1.11 * step, height: 0.65 * step };
+  // They stand on their own platform, just behind and above the rows that stay.
+  const floor = (kept - 1) * ROW.up + ROW.plinth + TILE.height + LABEL.height + 0.1;
+  const z = -(kept - 1) * ROW.back - 1.9;
+  // Below the top curtain.
+  const ROOM = Math.min(tall(aspect) * step, Math.max(tall(Infinity) * step, d.top - floor - 0.6));
+  // As tall as fits, with room for whoever stands on the tallest bar, and for the words over the last one.
+  const full = Math.min(ROOM, ...best.map(({ p }) => (ROOM - TILE.height * size) / (p / axis)), (ROOM - 1.35) / (rest / axis));
   const heights = all.map((p) => (p / axis) * full);
-  const step = (d.half * 2 - 2.6) / (all.length + 0.6);
   const x = (i: number) => (i - (all.length - 1) / 2 + (i === best.length ? 0.6 : 0)) * step + 0.2;
 
   const left = x(0) - step * 0.6;
@@ -131,20 +140,20 @@ export function buildBars({ best, rest, others, axis }: ReturnType<typeof finale
 
   const boxes = best.map((_, i): [Point, Point] => [
     [x(i) - step * 0.47, floor - 0.12 - LABEL.height, z + 0.57],
-    [x(i) + step * 0.47, floor + heights[i] + TILE.height + 0.08, z + 0.45],
+    [x(i) + step * 0.47, floor + heights[i] + TILE.height * size + 0.08, z + 0.45],
   ]);
   const tops = best.map((_, i): Point => [x(i), floor + heights[i], z + 0.2]);
-  const people = crowd(tops);
+  const people = crowd(tops, size);
   group.add(people);
   standing.position.y = floor;
   const set: Bars["set"] = ({ in: up, rise, dim }) => {
     group.visible = up > 0;
-    group.position.y = -(1 - up) * (floor + full + TILE.height + 1);
+    group.position.y = -(1 - up) * (floor + ROOM + 1);
     // The bars start as thin plates, since nothing can be scaled to exactly zero.
     standing.scale.y = Math.max(rise, 0.001);
     people.userData.place((i: number) => floor + heights[i] * rise);
     written.visible = rise === 1;
     for (const material of shaded) material.color.setScalar(dim ? 0.16 : 1);
   };
-  return { group, set, tops, heights, full, boxes };
+  return { group, set, tops, heights, size, full, boxes, frame: [[left - 1.4, 0, z], [right + 0.8, floor + ROOM, z]] };
 }

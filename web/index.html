@@ -25,7 +25,7 @@
         <span id="status" role="status"></span>
         <span id="size"></span>
         <span id="starters"></span>
-        <span id="source"></span>
+        <span class="facts"><span id="view-note" role="status"></span><span id="source"></span></span>
       </div>
       <progress id="progress" max="100" hidden></progress>
       <p id="problem" role="alert"></p>
@@ -33,7 +33,6 @@
 
     <main id="main" data-view="2d">
       <section class="show" aria-label="The show">
-        <p id="view-note" role="status"></p>
         <div class="stage-frame">
           <div class="surtitle"><span id="act"></span><strong id="caption"></strong></div>
           <div class="picture">
@@ -112,6 +111,7 @@
               <li>Strips are averages of a character’s 384 numbers, up for positive and down for negative. A gap near the end of a bar means it goes past the scale.</li>
               <li>Overall size is the length of the whole list of numbers. “Each character updates on its own” is the feed-forward part of a block.</li>
               <li class="only-3d">Beam and tile colour show the weight. Where beams cross, the brighter one shows.</li>
+              <li>A saved run is the real model’s own output, computed in advance with PyTorch. A live run is computed in your browser.</li>
               <li class="only-3d"><span class="pool"></span>The light on the floor and the lit lamp mark the active head. They do not show a weight.</li>
               <li class="only-3d"><span class="empty"></span>The dashed outline is the selected character’s own place. A beam there means it looks at itself.</li>
               <li class="only-3d">The sets and where things stand are layout, not data.</li>

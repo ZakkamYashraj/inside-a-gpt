@@ -5,7 +5,7 @@ import type { Theme } from "../theme";
 import { attentionRow, type Trace } from "../trace";
 import { parseHex, type Rgb } from "../view/format";
 import { HEAD_COLOURS } from "./colours";
-import { arcPoint, arcs, chooseBeams, layOut, MOST_CHARACTERS, ORBIT, ROW, stand, TILE, type Arc, type Beam, type Layout, type Point } from "./layout";
+import { arcPoint, arcs, chooseBeams, LAST_FEW, layOut, MOST_CHARACTERS, ORBIT, ROW, rowsKept, stand, TILE, type Arc, type Beam, type Layout, type Point } from "./layout";
 import { buildBars, type Bars } from "./bars";
 import { beam, face, GLYPH_ROOM, KIND, pool } from "./shaders";
 import type { Prepared } from "./motion";
@@ -36,8 +36,8 @@ export interface Shown {
   oneColour: boolean;
 }
 
-/** The whole stage; everyone and the lamps; everyone; or the last few characters. */
-export type Frame = "whole" | "cast" | "rows" | "lead";
+/** The whole stage; everyone and the lamps; everyone; the last few characters; or the bars with the last few characters. */
+export type Frame = "whole" | "cast" | "rows" | "lead" | "bars";
 const CLOSE_UP = 7;
 
 /** Where the audience sits, and what fills the picture. */
@@ -70,6 +70,8 @@ export interface Scenery {
   quiet?: boolean;
   /** The bars of this run or of the one before: how far their platform is up, and how far they have grown. */
   bars?: { of: "now" | "before"; in: number; rise: number; dim: boolean };
+  /** How far the back rows have sunk to make way for the bars, 0 to 1. */
+  sunk?: number;
   /** Everyone but the last character is dimmed. */
   dimmed?: boolean;
   /** The last character is on its way from the wings to its place, 0 to 1. */
@@ -141,6 +143,8 @@ export class Stage {
   private standing: Point[] = [];
   /** Where everyone stood before the last character joined. */
   private stood?: Point[];
+  /** How many rows stay in front of the bars. */
+  private kept = 1;
   private move?: { from: Point[]; to: Point[]; start: number };
   private frame = 0;
   private slow = { last: 0, times: [] as number[], ratio: Math.min(devicePixelRatio, 2) };
@@ -204,6 +208,7 @@ export class Stage {
     this.shown = undefined;
     this.move = undefined;
     this.stood = before && stand(layOut(before.rows), before.lead);
+    this.kept = Math.max(rowsKept(now.rows), before ? rowsKept(before.rows) : 1);
     for (const part of [this.tiles, this.stands, this.bars, this.barsBefore]) if (part) dispose(part.group);
     const wanted = `${now.rows.length} ${this.layout.width}`;
     if (wanted !== this.built) {
@@ -218,7 +223,7 @@ export class Stage {
     this.tiles = this.buildTiles(this.chars, 1);
     this.stands = this.buildStands({ each: now.steps[0].each, top: now.steps[0].top });
     const bars = ({ bars }: Prepared, without?: number) =>
-      buildBars(bars, this.layout, dimensions(this.layout, "finale"), this.theme, (tops) => this.buildCrowd(bars.chars, tops, without));
+      buildBars(bars, this.kept, this.holder.clientWidth / Math.max(1, this.holder.clientHeight), dimensions(this.layout, "finale"), this.theme, (tops, size) => this.buildCrowd(bars.chars, tops, size, without));
     this.bars = bars(now);
     this.barsBefore = before && bars(before, picked);
     this.scene.add(this.tiles.group, this.stands.group, this.bars.group);
@@ -383,20 +388,26 @@ export class Stage {
     camera.projectionMatrix.premultiply(crop);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     const open = this.scenery.curtain ?? 1;
-    this.theatre!.place(this.scenery.set, open, turn, 2.4 * Math.max(0, lift - 0.12));
+    this.theatre!.place(this.scenery.set, open, turn, 2.4 * Math.max(0, lift - 0.12), this.sunk, this.kept);
     this.lamps!.frame(camera, open === 1 ? this.scenery.numbers : 0);
+  }
+
+  /** How far down the back rows are. Low enough to be under the stage. */
+  private get sunk(): number {
+    return (this.scenery.sunk ?? 0) * (this.layout.rows.length * ROW.up + 2);
   }
 
   /** Zoom and shift that make the wanted part of the stage fill the picture, whatever its shape. */
   private framing(): { zoom: number; x: number; y: number } {
     const { at, was = at, move } = this.scenery.camera;
     const fit = (what: Frame) => {
-      const first = what === "lead" ? this.chars.length - this.closeUp : 0;
+      const first = what === "lead" ? this.chars.length - this.closeUp : what === "bars" ? Math.max(0, this.chars.length - LAST_FEW) : 0;
       const corners: Point[] = [];
       this.standing.forEach(([x, y, z], i) => {
         if (i < first) return;
         for (const a of what === "lead" ? [-0.52, 0.62] : [-0.5, 0.5]) for (const b of [-ROW.plinth - (what === "lead" ? 0.55 : 0.1), TILE.height]) corners.push([x + a * TILE.width, y + b, z + PLINTH_DEPTH / 2]);
       });
+      if (what === "bars") corners.push(...(this.scenery.bars?.of === "before" ? this.barsBefore : this.bars)!.frame);
       if (what === "cast") {
         const { rig: at, half } = this.size;
         for (const x of [-1, 1]) for (const y of [-1.3, 1]) corners.push([x * half * 0.9, at.y + y, at.z]);
@@ -478,6 +489,16 @@ export class Stage {
 
   /** Where character `i` is now, on its way on or to its new place. */
   private spot(i: number): Point {
+    const [x, y, z] = this.above(i);
+    return [x, this.isBehind(i) ? y - this.sunk : y, z];
+  }
+
+  /** In a row that makes way for the bars. */
+  private isBehind(i: number): boolean {
+    return this.layout.rowOf[i] < this.layout.rows.length - this.kept;
+  }
+
+  private above(i: number): Point {
     const [x, y, z] = this.standing[i];
     const { enter, walk, shift = 1 } = this.scenery;
     if (walk !== undefined && i === this.chars.length - 1) {
@@ -594,7 +615,7 @@ export class Stage {
   }
 
   /** The ten likeliest characters, each standing on its bar. One who was picked has left. */
-  private buildCrowd(chars: string[], tops: Point[], picked = -1): THREE.Object3D {
+  private buildCrowd(chars: string[], tops: Point[], size: number, picked = -1): THREE.Object3D {
     const { group, body, face: faces, unique } = this.buildTiles(chars, 0);
     const matrix = new THREE.Matrix4();
     const info = faces.geometry.attributes.info as THREE.InstancedBufferAttribute;
@@ -603,7 +624,7 @@ export class Stage {
     group.userData.place = (y: (i: number) => number) => {
       tops.forEach(([x, , z], i) => {
         if (i === picked) matrix.makeScale(0, 0, 0);
-        else matrix.makeTranslation(x, y(i) + TILE.height / 2, z);
+        else matrix.makeScale(size, size, size).setPosition(x, y(i) + (TILE.height / 2) * size, z);
         body.setMatrixAt(i, matrix);
         faces.setMatrixAt(i, matrix.multiply(new THREE.Matrix4().makeTranslation(0, 0, TILE.depth / 2 + 0.004)));
       });
@@ -793,6 +814,7 @@ export class Stage {
 
     // Front rows are drawn over back rows, so look at them first.
     for (let i = this.standing.length - 1; i >= 0; i--) {
+      if (this.sunk && this.isBehind(i)) continue; // nobody can see it
       const at = i === this.standing.length - 1 ? from : i;
       const [px, py, pz] = this.standing[i];
       const corner = (a: number, b: number) =>
