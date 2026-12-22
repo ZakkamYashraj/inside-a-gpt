@@ -1,7 +1,7 @@
 # Inside a GPT: plan
 
 Status: **approved** (character model, art direction A, the site runs your attention code).
-**Milestone 1 is complete** (2026-12-22). Milestone 2 is built and awaits approval. The model source is `../Mini-GPT`, read-only.
+**Milestones 1 and 2 are complete** (2026-12-22). Milestone 3 has not started. The model source is `../Mini-GPT`, read-only.
 
 **Wording rule:** the model predicts the **next character**. The site and README never say "next word".
 
@@ -231,6 +231,12 @@ passes the browser test there, within the tolerances in section 4. A visitor dow
 1 MB for the saved run and about 24 MB more (compressed) for the model and runtime. One run of
 64 characters took 41 ms on the development machine. float32 was checked locally only. The
 attention exercise is still in progress.
+
+**Milestone 2 results.** The 2D attention view is live and passes the browser tests there:
+hovered and keyed weights, cell colours, highlighted characters and next-character bars equal
+the Trace, and a second visit downloads neither the model nor the runtime. At 256 characters,
+redrawing after a key, head change or zoom took about 8 ms on the development machine. Phone
+layout was checked in Edge's phone emulation, not on a real phone.
 
 ## 9. Biggest risks
 
