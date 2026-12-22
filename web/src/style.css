@@ -27,7 +27,8 @@ button[aria-pressed="true"] { border-color: var(--tungsten); color: var(--tungst
 .composer { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; align-items: center; margin-top: 0.25rem; }
 /* One line, growing with the text. */
 textarea { flex: 1 1 14rem; min-width: 0; field-sizing: content; min-height: 2.5rem; max-height: 7.5rem; resize: none; padding: 0.45rem 0.5rem; font: 16px/1.4 var(--font-value); background: #1c1a17; color: var(--chalk); border: 1px solid #6b655a; }
-textarea:placeholder-shown { field-sizing: fixed; height: 2.5rem; white-space: nowrap; overflow: hidden; }
+/* `pre`, not `nowrap`: Safari turns spaces typed or pasted under `nowrap` into non-breaking ones, which the model cannot read. */
+textarea:placeholder-shown { field-sizing: fixed; height: 2.5rem; white-space: pre; overflow: hidden; }
 #count { font: 0.85rem var(--font-value); }
 .starters, #starters { display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; align-items: center; }
 .starters { margin-top: 0.3rem; font-size: 0.85rem; }
@@ -46,6 +47,42 @@ textarea:placeholder-shown { field-sizing: fixed; height: 2.5rem; white-space: n
 .entry { position: relative; }
 progress { position: absolute; inset: auto 0 -0.4rem; display: block; width: 100%; height: 0.3rem; accent-color: var(--tungsten); }
 #problem { white-space: pre-line; color: var(--tungsten); }
+
+/* ---- Trouble ---- */
+.failed main, .failed #tour-start, .failed #view, .failed #status, .failed .composer, .failed #starters, .failed #size, .failed .facts { display: none !important; }
+#trouble { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; margin-top: 0.4rem; }
+#trouble p { margin: 0; }
+a { color: var(--tungsten); }
+
+/* ---- The tour ---- */
+#tour-start { margin-left: auto; font-size: 0.95rem; padding-block: 0.25rem; }
+.masthead #tour-start + .choice { margin-left: 0; }
+#tour-start.beckon { animation: beckon 1.6s ease-in-out 2; }
+@keyframes beckon { 50% { box-shadow: 0 0 0 5px rgb(255 196 107 / 0.45); background: color-mix(in srgb, var(--curtain) 70%, var(--tungsten)); } }
+@media (prefers-reduced-motion: reduce) { #tour-start.beckon { animation: none; } }
+/* The card keeps one height, so that the picture above never resizes between stops. */
+body { --card: 10.5rem; }
+#tour { position: fixed; z-index: 20; inset: auto 0 0; height: var(--card); overflow: auto; display: flex; flex-direction: column; justify-content: space-between; padding: 0.5rem max(1rem, calc((100% - 56rem) / 2)) calc(0.5rem + env(safe-area-inset-bottom)); border: 0; border-top: 3px solid var(--tungsten); }
+#tour p { margin: 0; }
+#tour-count { font: 700 0.95rem var(--font-heading); letter-spacing: 0.06em; text-transform: uppercase; color: #c9c1b1; }
+#tour-text { font-size: 1.1rem; line-height: 1.45; }
+#tour .bar-row { margin: 0; }
+#tour button { min-height: 2.5rem; min-width: 5.5rem; }
+/* Room to scroll the picture to the top of the window, with the card below it. Focus never lands behind the card. */
+html:has(body.touring) { scroll-padding-bottom: 16rem; }
+.touring { padding-bottom: 100vh; }
+.touring .stage-frame { margin-top: 0; }
+.touring [data-view="3d"] .stage-frame { height: calc(100vh - var(--card)); height: calc(100dvh - var(--card)); min-height: 0; }
+.touring #note, .touring #brighten-now { visibility: hidden; }
+@media (max-width: 34rem) {
+  body { --card: 13.5rem; }
+  #tour-text { font-size: 0.95rem; line-height: 1.4; }
+  /* A small screen has room for one thing above the card: whatever this stop is about. */
+  .touring .surtitle { min-height: 4.2rem; }
+  .touring #readout { display: none; }
+  .touring .flat[data-mode="cast"] #map-side { display: none; }
+  .touring .flat.flat #next button, .touring .flat.flat #next .rest { min-height: 1.9rem; }
+}
 
 /* ---- Rows of radio buttons ---- */
 .choice { display: flex; flex-wrap: wrap; align-items: center; border: 0; margin: 0; padding: 0; min-width: 0; }
@@ -194,7 +231,7 @@ summary { cursor: pointer; font-size: 1.05rem; font-weight: 600; letter-spacing:
 
 #next { list-style: none; margin: 0; padding: 0; font: 0.85rem/1.3 var(--font-value); }
 #next button, #next .rest { display: grid; grid-template-columns: 8.5rem 1fr 4.5rem; gap: 0.5rem; align-items: center; width: 100%; padding: 3px 4px; }
-#next button { font: inherit; letter-spacing: 0; text-transform: none; text-align: left; background: transparent; border: 0; opacity: 1; }
+#next button { font: inherit; letter-spacing: 0; text-transform: none; text-align: left; background: transparent; border: 0; opacity: 1; min-height: 1.6rem; }
 #next button:hover:enabled { background: rgb(255 196 107 / 0.16); }
 #next .track { height: 0.9rem; background: #23211d; }
 #next .fill { display: block; height: 100%; background: var(--tungsten); }

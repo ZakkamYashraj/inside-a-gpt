@@ -7,7 +7,7 @@ const manifest = read("../../fixtures/golden/manifest.json");
 const tolerances = read("../../export/tolerances.json");
 const FLOAT32 = new URL("../../export/build/model.fp32.onnx", import.meta.url);
 const SITE = process.env.SITE_URL;
-const BASE = SITE ?? "http://127.0.0.1:4173/inside-a-gpt/";
+const BASE = SITE ?? `http://127.0.0.1:${process.env.PORT ?? 4173}/inside-a-gpt/`;
 const report: Record<string, unknown> = {};
 
 // One worker, because the tests in this file fill in one report.

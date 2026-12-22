@@ -152,6 +152,8 @@ export class Stage {
   private dragged = 0;
   private paused = false;
   private calm = false;
+  /** Whether pressing a number would pick a character. */
+  keysOn = false;
 
   constructor(
     private readonly holder: HTMLElement,
@@ -184,6 +186,14 @@ export class Stage {
     this.canvas.addEventListener("webglcontextlost", () => events.onLost());
     new ResizeObserver(() => this.resize()).observe(holder);
     this.listen();
+  }
+
+  /** Show the number keys under the bars as usable only while they are. */
+  setKeys(on: boolean): void {
+    if (on === this.keysOn) return;
+    this.keysOn = on;
+    this.bars?.keys(on);
+    this.request();
   }
 
   /** No movement at all: changes are shown at once. */
@@ -226,6 +236,7 @@ export class Stage {
       buildBars(bars, this.kept, this.holder.clientWidth / Math.max(1, this.holder.clientHeight), dimensions(this.layout, "finale"), this.theme, (tops, size) => this.buildCrowd(bars.chars, tops, size, without));
     this.bars = bars(now);
     this.barsBefore = before && bars(before, picked);
+    this.bars.keys(this.keysOn);
     this.scene.add(this.tiles.group, this.stands.group, this.bars.group);
     if (this.barsBefore) this.scene.add(this.barsBefore.group);
   }
@@ -843,6 +854,8 @@ export class Stage {
     canvas.addEventListener("pointerdown", (e) => {
       pointers.set(e.pointerId, local(e));
       if (pointers.size === 1) this.dragged = 0;
+      // So that the arrow and number keys work after a click, in every browser.
+      this.holder.focus({ preventScroll: true });
       canvas.setPointerCapture(e.pointerId);
     });
     canvas.addEventListener("pointermove", (e) => {

@@ -40,4 +40,4 @@ createServer((request, response) => {
     "Content-Length": statSync(file).size,
   });
   createReadStream(file).pipe(response);
-}).listen(4173, "127.0.0.1");
+}).listen(process.env.PORT ?? 4173, "127.0.0.1");

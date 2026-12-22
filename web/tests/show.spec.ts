@@ -384,6 +384,7 @@ test("the first pick is a saved run; the next one says what it costs and uses th
   await open(page);
   const text = await shownText(page);
   await expect(page.locator("#offer")).toContainText("Your first pick is a saved run too");
+  await page.locator("#stage").focus();
   await page.keyboard.press("3");
   await expect.poll(() => shownText(page)).toBe(`${text}p`);
   expect(await state(page)).toMatchObject({ kind: "repeat", length: 5 });
@@ -495,7 +496,8 @@ test("reduced motion shows the same steps as still pictures from one seat", asyn
   await context.close();
 });
 
-test("50 picks and 5 replays leave nothing behind", async ({ page }) => {
+test("50 picks and 5 replays leave nothing behind", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium can measure its memory");
   test.setTimeout(180_000);
   await open(page);
   await type(page, "O Romeo, ");

@@ -1,6 +1,6 @@
 /** The page. The show, the 3D stage and the 2D map all draw from one Trace. */
 import { isStored, removeOld, type Asset } from "./assets";
-import { ModelClient } from "./model";
+import { ModelClient, WorkerError } from "./model";
 import { Player } from "./player";
 import { fetchOk, loadSavedPick, loadSavedTrace } from "./saved";
 import { HEAD_COLOURS, tooFaint } from "./scene/colours";
@@ -9,6 +9,7 @@ import { flight, joined, momentAt, MOST_READ, prepare, repeat, sceneTime, type M
 import { actCaption, FAINT, lengthOf, halfwayOf, shortPercent, vectorOf } from "./scene/show";
 import type { Stage } from "./scene/stage"; // only the type: the code is loaded when 3D is wanted
 import { readTheme, type Theme } from "./theme";
+import { STOPS, stopTimes, tourMinutes } from "./tour";
 import { CharTokenizer } from "./tokenizer";
 import { attentionMatrix, attentionRow, visible, type Trace } from "./trace";
 import { describeCharacter } from "./view/character";
@@ -31,6 +32,10 @@ const NEARLY_FULL = 60;
 const BLOCKS = 6;
 /** Remembers that the show has played by itself, which it does once per visit. */
 const PLAYED = "inside-a-gpt:played";
+/** With nothing arriving for this long, the page says so and offers to try again. */
+const STALLED_MS = 30_000;
+/** Other parts of the page that announce themselves. They keep quiet while the tour speaks. */
+const ANNOUNCED = ["character", "cell", "status", "view-note"];
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = $<HTMLTextAreaElement>("text");
@@ -83,6 +88,13 @@ const phone = matchMedia("(max-width: 47.99rem), (pointer: coarse) and (max-heig
 const wide = matchMedia("(min-width: 56rem)");
 let client: ModelClient | undefined;
 let loading: Promise<ModelClient> | undefined;
+/** The one downloading now. One that has been given up on has nothing more to say. */
+let loader: ModelClient | undefined;
+
+/** The guided tour, while it is on: its stop, and what to put back afterwards. */
+let tour: { at: number; was?: Prepared; wants3D: boolean; scroll: number } | undefined;
+/** The show is playing by itself, for the first time this visit. */
+let firstShow = false;
 
 const absolute = (url: string) => new URL(url, document.baseURI).href;
 const status = (text: string) => write("status", text);
@@ -179,8 +191,10 @@ function draw(): void {
   }
 
   showWords(at);
+  showTour();
   drawPanel($("panel"), moment.panel, playing);
   showButtons();
+  showKeys();
   showReadout(at);
   if (is3D()) drawStage(at);
   else drawFlat(at);
@@ -471,11 +485,13 @@ function showNext(): void {
     fill.style.width = `${p * 100}%`;
     track.append(fill);
     const parts = [element("span", label, "label"), track, element("span", percent(p), "p")];
-    if (i === undefined) item.append(...parts);
+    // The spaces are not drawn in a grid, but they are part of what the button reads as.
+    const spaced = parts.flatMap((part) => [part, " "]).slice(0, -1);
+    if (i === undefined) item.append(...spaced);
     else {
       const button = element("button");
-      button.setAttribute("aria-label", `Pick ${label}, ${percent(p)}`);
-      button.append(...parts);
+      button.setAttribute("aria-label", `${label} ${percent(p)}, pick it`);
+      button.append(...spaced);
       button.addEventListener("click", () => void pick(i));
       item.append(button);
     }
@@ -497,11 +513,92 @@ function choices(): void {
   );
 }
 
+// ---- The tour -------------------------------------------------------------------------------------
+
+function startTour(): void {
+  interrupt();
+  firstShow = false;
+  $("tour-start").classList.remove("beckon");
+  tour ??= { at: 0, was: now.trace === saved ? undefined : now, wants3D, scroll: scrollY };
+  if (phone.matches) wants3D = false;
+  document.body.classList.add("touring");
+  for (const id of ANNOUNCED) $(id).setAttribute("aria-live", "off");
+  perform(flight(prepare(saved, tokenizer.chars)), 0, false);
+  stage?.resetView();
+  if (is3D()) stage?.rehearse();
+  document.querySelector(".stage-frame")!.scrollIntoView({ block: "start", behavior: "instant" });
+  showStop(0);
+  // Shown only now, so that the first words are read once, when the card takes the focus.
+  $("tour").hidden = false;
+  $("tour").focus({ preventScroll: true });
+}
+
+/** Play this stop's part of the show and wait there. With reduced motion, only its last picture. */
+function showStop(i: number): void {
+  if (!tour) return;
+  const onBack = document.activeElement === $("tour-back");
+  tour.at = i;
+  const { from, to } = stopTimes(player.program)[i];
+  follow(() => {
+    if (still.matches || from === to) return player.go(to);
+    player.go(from);
+    player.play(to);
+  });
+  // A button that has just gone out of use must not take the keyboard's place with it.
+  if (i === 0 && onBack) $("tour-next").focus();
+}
+
+/** The card's own words, which follow the view. */
+function showTour(): void {
+  if (!tour) return;
+  const stop = STOPS[tour.at];
+  write("tour-count", `Stop ${tour.at + 1} of ${STOPS.length}`);
+  write("tour-text", is3D() ? stop.deep : stop.flat);
+  $<HTMLButtonElement>("tour-back").disabled = tour.at === 0;
+  write("tour-next", tour.at === STOPS.length - 1 ? "Finish" : "Next");
+}
+
+/** `restore` puts back the visitor's own text, or rests the saved show at its bars. */
+function endTour(restore = true): void {
+  if (!tour) return;
+  const { was, wants3D: wanted } = tour;
+  tour = undefined;
+  document.body.classList.remove("touring");
+  $("tour").hidden = true;
+  for (const id of ANNOUNCED) $(id).setAttribute("aria-live", "polite");
+  wants3D = wanted;
+  if (!restore) {
+    updateView();
+    return draw();
+  }
+  const program = flight(was ?? prepare(saved, tokenizer.chars));
+  perform(program, program.length, false);
+}
+
+/** Skip, Escape or Finish: everything goes back to how it was. */
+function leaveTour(): void {
+  if (!tour) return;
+  const { scroll } = tour;
+  endTour();
+  scrollTo({ top: scroll, behavior: "instant" });
+  $("tour-start").focus({ preventScroll: true });
+}
+
+/** Once, and gently: the tour is there for whoever has just watched the show. */
+function beckon(): void {
+  if (!firstShow) return;
+  firstShow = false;
+  $("tour-start").classList.add("beckon");
+}
+
 // ---- Looking around ------------------------------------------------------------------------------
 
 /** Stop following the show, and look at what was asked for instead. */
 function explore({ block, head, row, col }: { block?: number; head?: number; row?: number; col?: number }): void {
   interrupt();
+  firstShow = false;
+  // A head is chosen from the show's controls; a character or a beam from the picture being looked at.
+  endTour(row === undefined && col === undefined);
   const at = seen();
   const scene = moment.beat.scene;
   const to = {
@@ -541,6 +638,7 @@ function follow(act: () => void): void {
 }
 
 function toggle(): void {
+  if (tour) endTour();
   if (player.playing) return player.pause();
   follow(() => {
     if (stage && is3D() && player.program.kind === "flight") stage.rehearse();
@@ -550,6 +648,7 @@ function toggle(): void {
 }
 
 function step(by: 1 | -1): void {
+  endTour();
   finishing = undefined;
   // After looking around, the first step only comes back to the show.
   if (own && by < 0) follow(() => player.pause());
@@ -557,12 +656,16 @@ function step(by: 1 | -1): void {
 }
 
 function goToScene(scene: number): void {
+  endTour();
+  firstShow = false;
   interrupt();
   const program = player.program.kind === "flight" && player.program.now === now ? player.program : flight(now);
   follow(() => player.load(program, sceneTime(program, scene), false));
 }
 
 function replay(): void {
+  endTour();
+  firstShow = false;
   interrupt();
   follow(() => {
     if (is3D()) stage?.rehearse();
@@ -577,6 +680,8 @@ function replay(): void {
 /** Add one of the ten to the text, and play what the model does with it. */
 async function pick(i: number, auto = false): Promise<void> {
   if (!(auto ? moment.ready : canPick())) return;
+  endTour(false);
+  firstShow = false;
   const mine = turn;
   const before = now;
   const char = before.bars.chars[i];
@@ -602,7 +707,7 @@ async function pick(i: number, auto = false): Promise<void> {
     if (mine !== turn) return;
     picking = false;
     finishing = undefined;
-    status((error as Error).message);
+    report(error);
     draw();
   }
 }
@@ -627,12 +732,14 @@ function finishWord(): void {
     return draw();
   }
   if (!canPick()) return;
+  endTour(false);
   finishing = { made: 1 };
   void pick(0, true);
 }
 
 /** A show has played to its end. */
 function ended(): void {
+  beckon();
   if (!finishing) return;
   const last = now.chars[lead()];
   if (last === " " || last === "\n" || finishing.made >= LONGEST_WORD || now.chars.length >= MOST_READ) {
@@ -649,9 +756,25 @@ function listen(): void {
   const click = (id: string, act: () => void) => $(id).addEventListener("click", act);
   click("play", toggle);
   click("skip", () => {
+    endTour();
     if (finishing) finishing = undefined;
     player.program.auto = false;
     follow(() => player.go(player.program.length));
+    beckon();
+  });
+  click("tour-start", startTour);
+  click("tour-back", () => showStop(tour!.at - 1));
+  click("tour-next", () => (tour!.at === STOPS.length - 1 ? leaveTour() : showStop(tour!.at + 1)));
+  click("tour-skip", leaveTour);
+  // Started with a pointer, the show takes the keys. From the keyboard, focus stays where it was.
+  for (const id of ["play", "replay"])
+    $(id).addEventListener("click", (e) => {
+      if (e.detail > 0 && is3D()) $("stage").focus({ preventScroll: true });
+    });
+  document.addEventListener("focusin", showKeys);
+  document.addEventListener("focusout", () => queueMicrotask(showKeys));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && tour) leaveTour();
   });
   click("back", () => step(-1));
   click("forward", () => step(1));
@@ -723,11 +846,19 @@ function listen(): void {
     e.preventDefault();
     keys[e.key]();
   });
-  // The number keys pick from anywhere, except while typing.
+  // The number keys pick only while the show has the focus, so that nothing is picked by accident.
   document.addEventListener("keydown", (e) => {
-    if (!/^[0-9]$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.repeat || (e.target as HTMLElement).matches("textarea")) return;
-    if (canPick()) void pick((Number(e.key) + 9) % 10);
+    if (!/^[0-9]$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    if (keysWork()) void pick((Number(e.key) + 9) % 10);
   });
+}
+
+/** The show, its list of bars or the tour's card has the focus. */
+const showFocused = () => !!document.activeElement?.closest(".show, #next, #tour");
+const keysWork = () => showFocused() && canPick();
+/** The stage lights its number keys only while pressing one would do something. */
+function showKeys(): void {
+  if (moment) stage?.setKeys(keysWork());
 }
 
 /** A row of radio buttons. */
@@ -744,42 +875,90 @@ function chooser(id: string, names: string[], labels: string[], onChoose: (i: nu
   }
 }
 
+/** The model did not arrive or start. The page has already said so. */
+class ModelFailure extends Error {}
+
+/** Say what went wrong, unless that has been done. */
+function report(error: unknown): void {
+  if (!(error instanceof ModelFailure)) status((error as Error).message);
+}
+
+let tryAgain = () => {};
+/** A problem the visitor can do something about, with a button to try again. No message takes it away. */
+function trouble(message = "", again?: () => void): void {
+  $("trouble").hidden = !message;
+  write("trouble-text", message);
+  if (again) tryAgain = again;
+}
+
+function explain(error: Error): string {
+  if (error.message.includes("Reload the page")) return error.message;
+  const unread = input.value && input.value !== now.trace.text ? ", so your text has not been read" : "";
+  const what = error instanceof WorkerError && error.starting ? "start in this browser" : "download";
+  return `The model could not ${what}${unread}. The saved show still works.`;
+}
+
+/** Give up on the download in progress, and start it again. */
+function retry(otherUrl?: string): void {
+  const old = loader;
+  loader = loading = undefined;
+  old?.stop();
+  void loadModel(otherUrl).then(() => (input.value ? refresh() : undefined), () => {});
+}
+
 /** Download the model and runtime once, the first time they are wanted. */
 function loadModel(otherUrl?: string): Promise<ModelClient> {
-  loading ??= (async () => {
-    // The checksum belongs to the published model; the test may load another file.
-    const wanted = otherUrl ? { url: absolute(otherUrl), bytes: model.bytes } : model;
-    loadButton.disabled = true;
-    status("Loading the model…");
-    const bar = $<HTMLProgressElement>("progress");
-    const next = new ModelClient();
-    try {
-      await next.load(wanted, runtime, (done) => {
-        bar.hidden = false;
-        bar.value = done;
-        status(`Loading model and runtime: ${done}%`);
-        progress = done;
-        if (picking) draw();
-      });
-    } catch (error) {
+  if (loading) return loading;
+  // The checksum belongs to the published model; the test may load another file.
+  const wanted = otherUrl ? { url: absolute(otherUrl), bytes: model.bytes } : model;
+  const bar = $<HTMLProgressElement>("progress");
+  const next = (loader = new ModelClient());
+  let stalled = 0;
+  const watch = () => {
+    clearTimeout(stalled);
+    stalled = window.setTimeout(() => trouble("The download has stopped moving. Check your connection, or try again.", () => retry(otherUrl)), STALLED_MS);
+  };
+  loadButton.disabled = true;
+  trouble();
+  status("Loading the model…");
+  watch();
+  loading = next
+    .load(wanted, runtime, (done) => {
+      if (loader !== next) return;
+      bar.hidden = false;
+      bar.value = done;
+      status(`Loading model and runtime: ${done}%`);
+      progress = done;
+      // Once everything has arrived, starting the model takes a moment and sends no news.
+      if (done < 100) watch();
+      else clearTimeout(stalled);
+      trouble();
+      if (picking) draw();
+    })
+    .then(() => {
+      trouble();
+      status("Model ready.");
+      loadButton.textContent = "Model loaded";
+      $("size").textContent = "Try a starter:";
+      download = "";
+      client = next;
+      draw();
+      return next;
+    })
+    .catch((error: Error) => {
       next.stop();
-      throw error;
-    } finally {
-      bar.hidden = true;
-    }
-    status("Model ready.");
-    loadButton.textContent = "Model loaded";
-    $("size").textContent = "Try a starter:";
-    download = "";
-    client = next;
-    draw();
-    return next;
-  })().catch((error: Error) => {
-    loading = undefined; // allow another try
-    loadButton.disabled = false;
-    status(error.message);
-    throw error;
-  });
+      if (loader === next) {
+        loader = loading = undefined; // allow another try
+        loadButton.disabled = false;
+        status("");
+        trouble(explain(error), () => retry(otherUrl));
+      }
+      throw new ModelFailure(error.message);
+    })
+    .finally(() => {
+      clearTimeout(stalled);
+      if (loader === next || !loader) bar.hidden = true;
+    });
   return loading;
 }
 
@@ -799,6 +978,8 @@ function countCharacters(): void {
 // Run the newest text only: typing faster than the model must not queue old runs.
 let busy = false;
 async function refresh(): Promise<void> {
+  endTour(false);
+  firstShow = false;
   interrupt();
   input.style.height = "";
   const text = input.value;
@@ -811,7 +992,7 @@ async function refresh(): Promise<void> {
     const { trace, ms } = await runText(text);
     showTrace(trace, ms);
   } catch (error) {
-    status((error as Error).message);
+    report(error);
     busy = false;
     return;
   }
@@ -891,8 +1072,13 @@ async function start(): Promise<void> {
   if (asked && Number.isFinite(Number(asked))) perform(program, Number(asked), false);
   else {
     const play = firstVisit();
+    firstShow = play;
     perform(program, play ? 0 : program.length, play);
   }
+  const startButton = $<HTMLButtonElement>("tour-start");
+  startButton.textContent = `Take the tour (${tourMinutes(program)} min)`;
+  startButton.disabled = false;
+  status("");
 
   for (const text of STARTERS) {
     const button = element("button", text.replaceAll("\n", "↵ "));
@@ -922,4 +1108,18 @@ async function start(): Promise<void> {
   });
 }
 
-start().catch((error: Error) => status(error.message));
+document.documentElement.dataset.started = "";
+const reload = () => location.reload();
+$("retry").addEventListener("click", () => tryAgain());
+const slow = setTimeout(() => trouble("This is taking a while. Check your connection, or try again.", reload), STALLED_MS);
+start()
+  .then(
+    () => trouble(),
+    (error: Error) => {
+      console.error(error);
+      document.body.classList.add("failed");
+      status("");
+      trouble("The show could not load. Check your connection and try again.", reload);
+    },
+  )
+  .finally(() => clearTimeout(slow));

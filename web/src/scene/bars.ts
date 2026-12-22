@@ -6,6 +6,8 @@ import { ROW, TILE, type Point } from "./layout";
 import { box, canvasTexture, type Dimensions } from "./set";
 import { shortPercent, type finaleBars } from "./show";
 
+/** How clearly the number keys show while they would do nothing. */
+const KEYS_OFF = 0.22;
 /** Dark and thin, because it is not a choice. */
 const REST = "#454037";
 /** Room for the bars and whoever stands on them, in steps from bar to bar. More where the picture is less wide. */
@@ -15,6 +17,8 @@ const STEP = 1.9;
 
 export interface Bars {
   group: THREE.Group;
+  /** Show the number keys as usable or not. */
+  keys(on: boolean): void;
   /** Bring the platform up from below, grow the bars, and dim them once they have done their job. */
   set(state: { in: number; rise: number; dim: boolean }): void;
   /** Where each of the ten characters stands: the top of its bar. */
@@ -99,11 +103,18 @@ export function buildBars({ best, rest, others, axis }: ReturnType<typeof finale
       c.fillStyle = i === best.length ? "#8a8375" : theme.chalk;
       c.font = `700 88px ${theme.value}`;
       c.fillText(shortPercent(p), at, 52);
-      if (i === best.length) return;
-      c.strokeStyle = c.fillStyle = "#a9a294";
-      c.lineWidth = 5;
+    });
+  });
+  // The number keys are a layer of their own, so that they can fade when they would do nothing.
+  const keyBoxes = canvasTexture(cell.w * all.length, cell.h, (c) => {
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.strokeStyle = c.fillStyle = theme.chalk;
+    c.lineWidth = 5;
+    c.font = `600 62px ${theme.value}`;
+    best.forEach((_, i) => {
+      const at = cell.w * (i + 0.5);
       c.strokeRect(at - 42, 112, 84, 84);
-      c.font = `600 62px ${theme.value}`;
       c.fillText(String((i + 1) % 10), at, 158);
     });
   });
@@ -113,7 +124,11 @@ export function buildBars({ best, rest, others, axis }: ReturnType<typeof finale
     for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / all.length);
     return plane;
   });
-  written.add(new THREE.Mesh(mergeGeometries(planes), new THREE.MeshBasicMaterial({ map: labels, transparent: true })));
+  const under = mergeGeometries(planes);
+  const keyMaterial = new THREE.MeshBasicMaterial({ map: keyBoxes, transparent: true, opacity: KEYS_OFF });
+  const keyMesh = new THREE.Mesh(under.clone().translate(0, 0, 0.002), keyMaterial);
+  written.add(new THREE.Mesh(under, new THREE.MeshBasicMaterial({ map: labels, transparent: true })), keyMesh);
+  const keys = (on: boolean) => void (keyMaterial.opacity = on ? 0.95 : KEYS_OFF);
 
   const text = (parent: THREE.Group, words: string[], width: number, height: number, at: Point) => {
     const map = canvasTexture(Math.round(width * 200), Math.round(height * 200), (c) => {
@@ -155,5 +170,5 @@ export function buildBars({ best, rest, others, axis }: ReturnType<typeof finale
     written.visible = rise === 1;
     for (const material of shaded) material.color.setScalar(dim ? 0.16 : 1);
   };
-  return { group, set, tops, heights, size, full, boxes, frame: [[left - 1.4, 0, z], [right + 0.8, floor + ROOM, z]] };
+  return { group, keys, set, tops, heights, size, full, boxes, frame: [[left - 1.4, 0, z], [right + 0.8, floor + ROOM, z]] };
 }

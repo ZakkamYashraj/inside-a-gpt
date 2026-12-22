@@ -13,3 +13,6 @@ web/test-results/
 
 # Contact sheets of the motion tests, for review.
 web/previews/
+
+# Test browsers, when they cannot run from their usual place.
+web/.browsers/

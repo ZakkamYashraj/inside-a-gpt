@@ -24,6 +24,8 @@ export class Player {
   private last = 0;
   private shown = 0;
   private frame = 0;
+  /** Where playing stops: the end, or partway for a stop of the tour. */
+  private until = 0;
 
   constructor(private readonly clock: Clock) {}
 
@@ -34,7 +36,8 @@ export class Player {
     else this.pause();
   }
 
-  play(): void {
+  play(until = this.program.length): void {
+    this.until = until;
     if (this.t >= this.program.length) this.t = this.clock.calm() ? this.program.beats[0].end : 0;
     this.playing = true;
     this.last = performance.now();
@@ -70,7 +73,7 @@ export class Player {
     this.last = now;
     if (this.clock.watched()) {
       const { length } = this.program;
-      if (!this.clock.calm()) this.t = Math.min(length, this.t + passed);
+      if (!this.clock.calm()) this.t = Math.min(this.until, this.t + passed);
       else if ((this.shown += passed) >= PICTURE_SECONDS) {
         this.shown = 0;
         if (this.t >= length) return this.finish();
@@ -78,6 +81,7 @@ export class Player {
       }
       // Between automatic picks, the last picture gets its time too.
       if (this.t >= length && !(this.clock.calm() && this.program.auto)) return this.finish();
+      if (this.until < length && this.t >= this.until) return this.pause();
       this.clock.draw();
     }
     this.frame = requestAnimationFrame((time) => this.tick(time));

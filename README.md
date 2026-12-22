@@ -1,48 +1,54 @@
 # Inside a GPT
 
-A website that shows what happens inside a small GPT as it predicts the **next character**.
-You type some text, a model with 10.7 million parameters trained on Shakespeare runs in your
-browser, and every number you see comes from that run.
+![A short film of the site: characters turn into numbers, beams of light show where the last character looks, ten likely next characters rise on bars, and one is picked.](docs/demo.gif)
 
-**Current state:** a 25-second flight through all six blocks, ending at the ten likeliest next
-characters. Pick one, and the model reads the longer text. A guided tour is still to come.
-The plan is in [PLAN.md](PLAN.md).
+**Live: https://zakkamyashraj.github.io/inside-a-gpt/**
 
-## What you can do today
+Watch a small GPT read your text and guess the **next character**, one step at a time. The model
+runs in your browser, and every number on screen comes from a real run of it.
 
-- See a saved run from the real model as soon as the page opens, with no large download.
-- Type your own text. The model then downloads (about 24 MB, compressed download) and runs on
-  your own device. Your text is not sent anywhere. The browser keeps the download, so a
-  later visit does not fetch it again.
-- Watch the flight, or go through it step by step. Then pick the next character, or let the page
-  finish the word with the model's top choices. The first pick is a saved run; after that the
-  model downloads.
-- See where each character looks, for any block and head, on a 3D stage: characters are tiles,
-  and beams of light run from one character to the ones it looks at. A beam's brightness is
-  linear in the real weight. Turn, zoom, and point at anything for its value.
-- Switch to a 2D heatmap of the same text, character, block and head. Phones and devices set to
-  reduce motion start there, and download the 3D code (about 145 kB compressed) only if you switch.
-  The stage holds up to 64 characters; longer text is shown in 2D.
-- Read the top ten probabilities for the next character.
+## What it shows
 
-The model knows 65 characters: English letters, space, new line and `! $ & ' , - . 3 : ; ?`.
-It reads at most 256 characters. It is small, so it writes odd text.
+- **A guided tour** in eight short stops, for someone who knows nothing about AI.
+- **The flight** (25 seconds): each character becomes a list of 384 numbers, passes through six
+  blocks, and ends at the ten likeliest next characters. Pick one and the model reads the longer
+  text, or let the page finish the word with its top choices.
+- **Attention**: where each character looks, for any block and head, as beams of light on a 3D
+  stage or as a 2D heatmap. A beam's brightness is linear in the real weight.
+- **Your own text**, up to 256 characters. It is not sent anywhere.
 
-## The model
+It opens on a saved run from the real model, so there is something to see at once (about 1.2 MB).
+The model itself, about 24 MB compressed, downloads only when you ask for it, and the browser
+keeps it for next time. Phones and devices set to reduce motion start in 2D.
+
+## How it works
+
+```mermaid
+flowchart LR
+    T["Your text<br>one token per character"] --> M["The model, in a Web Worker<br>ONNX Runtime, WebAssembly"]
+    M --> R["One record of the run<br>numbers after each block, attention, scores"]
+    R --> D["3D stage"]
+    R --> F["2D view"]
+    R --> G["Tour"]
+```
+
+The model is exported from PyTorch to ONNX, with its intermediate values as extra outputs. The
+3D and 2D views draw from the same record of one run, so they cannot disagree.
 
 | | |
 |---|---|
+| Parameters | 10.7 million |
 | Transformer blocks | 6 |
 | Attention heads per block | 6 |
 | Embedding size | 384 |
 | Context | 256 characters |
-| Tokenizer | one token per character |
+| Tokenizer | one token per character, 65 characters |
 | Training data | Tiny Shakespeare |
 
-It comes from my [mini-gpt-from-scratch](https://github.com/ZakkamYashraj/mini-gpt-from-scratch)
-project.
+The model comes from my
+[mini-gpt-from-scratch](https://github.com/ZakkamYashraj/mini-gpt-from-scratch) project.
 
-## Does the browser match PyTorch?
+## How accuracy is tested
 
 An automated test runs 20 prompts through the built site and compares the results with values
 computed in PyTorch. Largest difference for any single value:
@@ -57,23 +63,47 @@ The limits were set before the test was run, from measurements of rounding in Py
 ([export/tolerances.py](export/tolerances.py)). The weights are stored as 16-bit numbers to
 halve the download.
 
-## How this was built
+Other tests check that what is drawn equals the record of the run: beam levels, strip bars,
+probability bars, and every fact the tour states.
 
-I planned and coded this with [Claude Code](https://claude.com/claude-code), with me directing
-it: I set the requirements, chose between the options and approved each step. The attention
-exercise in [learn/attention.py](learn/attention.py) is mine to write and is still in progress.
+## Who built what
+
+- **Me:** the requirements, the choice of model and art direction, approval of each step, and the
+  attention exercise in [learn/attention.py](learn/attention.py), which is still in progress.
+- **[Claude Code](https://claude.com/claude-code):** the exporter, the website, the 3D stage, the
+  tests, the tour and this documentation.
+- **Claude, in a separate chat:** helped plan the project and review each milestone.
+- **The model** is from my earlier project, which was also developed with AI assistance.
+
+Until the attention exercise passes its tests, the site runs the model's original attention code.
+
+## Limits
+
+- The model is small and was trained only on Shakespeare. Its writing often sounds right and
+  makes no sense.
+- It guesses one **character** at a time, not a word.
+- It knows 65 characters: English letters, space, new line and `! $ & ' , - . 3 : ; ?`.
+- It reads at most 256 characters. The 3D stage holds 64; longer text is shown in 2D.
+- Attention shows where the model looks, not why it chooses a character.
+- The show follows the head with the strongest single beam, so it favours focused heads.
+- Tested in Chromium, Firefox and WebKit (Safari's engine) on a computer. Real phones and Safari
+  itself differ.
 
 ## Run it yourself
 
-You need Node 24. The browser test uses Microsoft Edge; set `CI=1` to use Playwright's Chromium.
+You need Node 24. The browser tests use Microsoft Edge; set `CI=1` to use Playwright's Chromium.
 
 ```bash
 cd web
 npm ci
-npm test              # tokenizer, layout, colour and wording checks
-npm run test:browser  # builds the site and compares it with PyTorch's values
+npm test              # tokenizer, layout, colour, wording and tour checks
+npm run test:browser  # builds the site and tests it, including against PyTorch's values
 npm run preview       # then open http://127.0.0.1:4173/inside-a-gpt/
 ```
+
+`BROWSER=firefox` or `BROWSER=webkit` runs the browser tests there, after
+`npx playwright install firefox webkit`. `node tools/media.mjs` remakes the picture and the film
+above from the built site.
 
 Rebuilding the model files also needs Python and the trained checkpoint, which is not in this
 repository. It is read from `../Mini-GPT` (or `MINI_GPT_DIR`).
@@ -81,9 +111,8 @@ repository. It is read from `../Mini-GPT` (or `MINI_GPT_DIR`).
 | Command | What it does |
 |---|---|
 | `python -m pytest` | Checks the exported model against PyTorch |
-| `python -m pytest learn` | Checks the attention exercise in [learn/attention.py](learn/attention.py) |
+| `python -m pytest learn` | Checks the attention exercise |
 | `python -m export.make_web_assets` | Rebuilds the model and saved run in `web/public/` |
 | `python -m export.make_golden` | Rebuilds the reference values in `fixtures/` |
 
-The attention tests fail until the exercise is done. Until then the site runs the model's
-original attention code.
+The plan and the decisions behind it are in [PLAN.md](PLAN.md).

@@ -11,13 +11,17 @@ export type Reply =
   | { type: "progress"; id: number; percent: number }
   | { type: "loaded"; id: number }
   | { type: "result"; id: number; outputs: Record<OutputName, Tensor>; ms: number }
-  | { type: "error"; id: number; message: string };
+  | { type: "error"; id: number; message: string; starting: boolean };
 
 // One thread: GitHub Pages cannot send the headers that more threads would need.
 ort.env.wasm.numThreads = 1;
 
 const scope = self as unknown as Worker;
 let session: ort.InferenceSession | undefined;
+/** Both files have arrived, so anything that goes wrong now is this browser's. */
+let arrived = false;
+/** How often the page hears from a slow download, so that it does not look stopped. */
+const NEWS_MS = 500;
 
 /** Fetch both large files, reporting how much of the two together has arrived. */
 async function load(request: Extract<Request, { type: "load" }>): Promise<void> {
@@ -27,15 +31,19 @@ async function load(request: Extract<Request, { type: "load" }>): Promise<void> 
   const total = model.bytes + runtime.bytes;
   const received = [0, 0];
   let last = -1;
+  let told = 0;
   const files = await Promise.all(
     [model, runtime].map((asset, i) =>
       fetchStored(asset, (bytes) => {
         received[i] = bytes;
         const percent = Math.min(100, Math.floor((100 * (received[0] + received[1])) / total));
-        if (percent !== last) scope.postMessage({ type: "progress", id: request.id, percent: (last = percent) } satisfies Reply);
+        if (percent === last && performance.now() - told < NEWS_MS) return;
+        told = performance.now();
+        scope.postMessage({ type: "progress", id: request.id, percent: (last = percent) } satisfies Reply);
       }),
     ),
   );
+  arrived = true;
   ort.env.wasm.wasmBinary = files[1].buffer;
   session = await ort.InferenceSession.create(files[0], { executionProviders: ["wasm"] });
 }
@@ -72,7 +80,7 @@ scope.onmessage = (event: MessageEvent<Request>) => {
   queue = queue.then(() =>
     handle(event.data).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      scope.postMessage({ type: "error", id: event.data.id, message } satisfies Reply);
+      scope.postMessage({ type: "error", id: event.data.id, message, starting: arrived && event.data.type === "load" } satisfies Reply);
     }),
   );
 };

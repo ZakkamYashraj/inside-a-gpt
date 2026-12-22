@@ -4,15 +4,38 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="%BASE_URL%icon.svg" type="image/svg+xml" />
     <title>Inside a GPT</title>
+    <meta name="description" content="Watch a small AI model trained on Shakespeare guess the next character. Every beam and bar comes from a real run." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Inside a GPT" />
+    <meta property="og:description" content="Watch a small AI model trained on Shakespeare guess the next character. Every beam and bar comes from a real run." />
+    <meta property="og:url" content="https://zakkamyashraj.github.io/inside-a-gpt/" />
+    <meta property="og:image" content="https://zakkamyashraj.github.io/inside-a-gpt/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Ten likeliest next characters standing on bars on a theatre stage, under the title Inside a GPT." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <noscript><style>.entry, main, #tour-start, #view { display: none !important; }</style></noscript>
   </head>
   <body>
     <header class="masthead">
       <h1>Inside a GPT</h1>
       <p>A small model trained on Shakespeare reads your text and predicts the <strong>next character</strong>.</p>
+      <button id="tour-start" disabled>Take the tour</button>
       <fieldset class="choice" id="view"><legend>View</legend></fieldset>
     </header>
+
+    <noscript><p class="cue-card">This page needs JavaScript to run the model. <a href="https://github.com/ZakkamYashraj/inside-a-gpt#readme">Read what it shows</a>.</p></noscript>
+    <p class="cue-card" id="broken" hidden>This page could not start. Try reloading it, or another browser. <a href="https://github.com/ZakkamYashraj/inside-a-gpt#readme">Read what it shows</a>.</p>
+    <script>
+      // A plain script, so that it runs even if the page's own code is missing or too new for the browser.
+      addEventListener("load", function () {
+        if ("started" in document.documentElement.dataset) return;
+        document.getElementById("broken").hidden = false;
+        document.body.classList.add("failed");
+      });
+    </script>
 
     <section class="entry" aria-label="Your text">
       <div class="composer">
@@ -22,13 +45,14 @@
         <button id="load" disabled>Load model</button>
       </div>
       <div class="starters">
-        <span id="status" role="status"></span>
+        <span id="status" role="status">Loading the show…</span>
         <span id="size"></span>
         <span id="starters"></span>
         <span class="facts"><span id="view-note" role="status"></span><span id="source"></span></span>
       </div>
       <progress id="progress" max="100" hidden></progress>
       <p id="problem" role="alert"></p>
+      <div class="cue-card" id="trouble" role="alert" hidden><p id="trouble-text"></p><button id="retry">Try again</button></div>
     </section>
 
     <main id="main" data-view="2d">
@@ -140,6 +164,15 @@
         </section>
       </div>
     </main>
+    <section class="cue-card" id="tour" aria-label="Tour" aria-describedby="tour-text" tabindex="-1" hidden>
+      <p id="tour-count"></p>
+      <p id="tour-text" aria-live="polite"></p>
+      <div class="bar-row">
+        <button id="tour-back" class="quiet">Back</button>
+        <button id="tour-next">Next</button>
+        <button id="tour-skip" class="quiet">Skip tour</button>
+      </div>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
