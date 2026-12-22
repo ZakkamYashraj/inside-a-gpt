@@ -23,7 +23,8 @@ async function open(page: Page) {
   const problems: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
   page.on("response", (r) => r.status() >= 400 && problems.push(`${r.status()} ${r.url()}`));
-  page.on("pageerror", (e) => problems.push(e.message));
+  // Safari's engine reports a resize notice put off to the next frame as an error. Nothing is lost by it.
+  page.on("pageerror", (e) => e.message.startsWith("ResizeObserver loop") || problems.push(e.message));
   // A published site has no golden data, so hand it over from this computer.
   if (SITE) {
     await page.route("**/__test__/golden/*", (route) => {

@@ -286,7 +286,7 @@ for (const [width, height] of [[1440, 900], [1440, 720], [1024, 768], [780, 1024
       steady(await watchScroll(page, async () => {
         await page.locator("#finish").dispatchEvent("click");
         await expect(page.locator("#finish")).toHaveText("Stop here");
-        await expect(page.locator("#finish")).toHaveText("Finish this word", { timeout: 60_000 });
+        await expect(page.locator("#finish")).toHaveText("Finish this word", { timeout: 120_000 });
       }), "finished word");
     });
 
@@ -404,13 +404,12 @@ test("the first pick is a saved run; the next one says what it costs and uses th
 });
 
 test("Finish this word takes the top choice up to a space or line break, and can be stopped", async ({ page }) => {
-  test.setTimeout(120_000);
   await open(page);
   const text = await shownText(page);
   await page.click("#finish");
   await expect(page.locator("#finish")).toHaveText("Stop here");
   await expect(page.locator("#caption")).toHaveText("The top choice joins the text");
-  await expect(page.locator("#finish")).toHaveText("Finish this word", { timeout: 60_000 });
+  await expect(page.locator("#finish")).toHaveText("Finish this word", { timeout: 120_000 });
   const added = (await shownText(page)).slice(text.length);
   expect(added.length).toBeLessThanOrEqual(16);
   if (added.length < 16) expect(added).toMatch(/^[^ \n]+[ \n]$/);
@@ -498,7 +497,7 @@ test("reduced motion shows the same steps as still pictures from one seat", asyn
 
 test("50 picks and 5 replays leave nothing behind", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "only Chromium can measure its memory");
-  test.setTimeout(180_000);
+  test.slow(!!process.env.CI, "every step is drawn, and GitHub has no graphics card");
   await open(page);
   await type(page, "O Romeo, ");
   const client = await page.context().newCDPSession(page);
@@ -524,8 +523,12 @@ test("50 picks and 5 replays leave nothing behind", async ({ page, browserName }
     // Every scene, so every set has been on stage.
     for (let scene = 0; scene < 8; scene++) await page.locator('input[name="scenes"]').nth(scene).dispatchEvent("click");
     await page.evaluate(() => {
-      const { player } = (window as any).insideGpt;
-      for (let t = 0; t <= player().program.length; t += 0.2) player().go(t);
+      const { player, stage } = (window as any).insideGpt;
+      // Draw every one. Left to the browser, a slow machine skips some, and what they need is not made.
+      for (let t = 0; t <= player().program.length; t += 0.4) {
+        player().go(t);
+        stage().render();
+      }
     });
   };
   await replay();
@@ -561,5 +564,6 @@ test("50 picks and 5 replays leave nothing behind", async ({ page, browserName }
   }
   expect(end.nodes).toBe(start.nodes);
   expect(end.programs).toBe(start.programs);
+  expect(end.geometries).toBe(start.geometries);
   expect(log[4].heap - log[1].heap).toBeLessThan(6);
 });

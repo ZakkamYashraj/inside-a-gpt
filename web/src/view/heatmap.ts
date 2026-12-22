@@ -45,8 +45,7 @@ export class Heatmap {
     this.hatch = this.makeHatch();
 
     scroller.addEventListener("scroll", () => this.schedule());
-    // A frame later: laying out changes the height of what is watched, which Safari reports as a loop.
-    new ResizeObserver(() => requestAnimationFrame(() => this.layout())).observe(scroller.parentElement!);
+    new ResizeObserver(() => this.layout()).observe(scroller.parentElement!);
     this.canvas.addEventListener("pointermove", (e) => e.pointerType === "mouse" && this.pick(e, false));
     this.canvas.addEventListener("click", (e) => this.pick(e, true));
     scroller.addEventListener("keydown", (e) => this.key(e));

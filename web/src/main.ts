@@ -522,6 +522,8 @@ function startTour(): void {
   tour ??= { at: 0, was: now.trace === saved ? undefined : now, wants3D, scroll: scrollY };
   if (phone.matches) wants3D = false;
   document.body.classList.add("touring");
+  // The tour has a layout of its own, so the heights kept for the show are given up.
+  letGo();
   for (const id of ANNOUNCED) $(id).setAttribute("aria-live", "off");
   perform(flight(prepare(saved, tokenizer.chars)), 0, false);
   stage?.resetView();
@@ -564,6 +566,7 @@ function endTour(restore = true): void {
   const { was, wants3D: wanted } = tour;
   tour = undefined;
   document.body.classList.remove("touring");
+  letGo();
   $("tour").hidden = true;
   for (const id of ANNOUNCED) $(id).setAttribute("aria-live", "polite");
   wants3D = wanted;
@@ -751,7 +754,29 @@ function ended(): void {
   void pick(0, true);
 }
 
+/**
+ * During the show the page only ever gets longer, and the row above the stage only taller. If they
+ * shrank, the stage would move, or the browser would have to scroll up near the end of the page.
+ */
+const kept = () => [$("main"), document.querySelector<HTMLElement>(".starters")!];
+const keepHeight = (e: HTMLElement) => (e.style.minHeight = `${e.offsetHeight}px`);
+
+/** The visitor changed the layout or the text, so everything may take its natural height again. */
+function letGo(): void {
+  for (const e of kept()) e.style.minHeight = "";
+  requestAnimationFrame(() => kept().forEach(keepHeight));
+}
+
+function keepLength(): void {
+  const watch = new ResizeObserver((changes) => changes.forEach(({ target }) => keepHeight(target as HTMLElement)));
+  for (const e of kept()) watch.observe(e);
+  addEventListener("resize", letGo);
+  $("more").addEventListener("toggle", letGo);
+  $("view").addEventListener("change", letGo);
+}
+
 function listen(): void {
+  keepLength();
   const TURN = 0.15;
   const click = (id: string, act: () => void) => $(id).addEventListener("click", act);
   click("play", toggle);
@@ -982,6 +1007,7 @@ async function refresh(): Promise<void> {
   firstShow = false;
   interrupt();
   input.style.height = "";
+  letGo();
   const text = input.value;
   const encoded = tokenizer.encode(text, MOST_READ);
   countCharacters();

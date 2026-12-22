@@ -184,7 +184,9 @@ test.describe("on a phone", () => {
   });
 });
 
-test("a second visit downloads neither the model nor the runtime", async ({ page }) => {
+test("a second visit downloads neither the model nor the runtime", async ({ page, browserName }) => {
+  // Checked by hand in a kept profile, where the files do survive.
+  test.skip(browserName === "webkit", "Playwright's Safari window is a private one, which forgets stored files on reload");
   const requests: string[] = [];
   page.on("request", (r) => /\.(onnx|wasm)$/.test(r.url()) && requests.push(r.url()));
   const percentages: string[] = [];

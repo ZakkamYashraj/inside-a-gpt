@@ -14,7 +14,8 @@ export default defineConfig({
   workers: 1,
   fullyParallel: true,
   timeout: 240_000,
-  reporter: "list",
+  // On GitHub, failures also show on the public page of the run.
+  reporter: process.env.CI ? [["list"], ["github"]] : "list",
   use: {
     baseURL: site ?? local,
     // Locally use the Edge that Windows already has; CI installs Chromium.
