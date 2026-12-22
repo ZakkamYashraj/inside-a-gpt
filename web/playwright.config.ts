@@ -7,7 +7,9 @@ const local = "http://127.0.0.1:4173/inside-a-gpt/";
 export default defineConfig({
   testDir: "tests",
   testMatch: "*.spec.ts",
+  // One at a time, because some tests measure time. The others can share: --workers=3 --grep-invert @alone.
   workers: 1,
+  fullyParallel: true,
   timeout: 240_000,
   reporter: "list",
   use: {

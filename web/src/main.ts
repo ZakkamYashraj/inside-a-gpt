@@ -194,13 +194,14 @@ function showWords(at: typeof own): void {
   const { block, head } = at ?? { block: 0, head: 0 };
   const weights = own && attentionRow(now.trace, block, head, selected.row);
   write("act", beat.scene === 0 ? "Start" : beat.scene === 7 ? "Next" : `Block ${beat.scene} of ${BLOCKS}`);
-  // An empty line would let the picture jump.
-  write("caption", !weights ? words.caption || "\u00a0" : selected.row === lead() ? actCaption(weights) : `Your choice: head ${head + 1}, character ${selected.row + 1}`);
+  const caption = !weights ? words.caption : selected.row === lead() ? actCaption(weights) : `Your choice: head ${head + 1}, character ${selected.row + 1}`;
+  // The map has no beams. An empty line would let the picture jump.
+  write("caption", (is3D() ? caption : caption.replace("beam", "weight")) || "\u00a0");
   write("character", picking && !client && progress < 100 ? `Loading the model, so it can read your pick: ${progress}%` : weights ? describeCharacter(weights, selected.row, now.chars) : words.sentence);
   write("pattern", own ? describeHead(attentionMatrix(now.trace, block, head), now.chars) : (words.habit ?? ""));
   write("beams", own && is3D() ? describeBeams(own) : "");
 
-  const notes = own ? ["You chose what to look at. Step or Play goes back to the show."] : moment.notes;
+  const notes = own ? ["You chose what to look at. Step or Play goes back to the show."] : [...moment.notes, ...(is3D() ? moment.stageNotes : [])];
   if ($("note").textContent !== notes.join("")) $("note").replaceChildren(...notes.map((text) => element("span", text)));
   $("note").classList.toggle("unseen", playing);
 
@@ -313,6 +314,7 @@ function showReadout(at: typeof own): void {
 // ---- The 3D view ---------------------------------------------------------------------------------
 
 function drawStage(at: typeof own): void {
+  placeNext(false);
   if (!stage) return;
   const { program } = player;
   if (cast !== now) {
@@ -381,7 +383,7 @@ function updateView(): void {
 function placeDetails(): void {
   const readout = $("readout");
   if (wide.matches || is3D()) document.querySelector(".side")!.prepend(readout);
-  else $("map-side").append(readout);
+  else $("map-box").after(readout);
 }
 
 async function loadStage(): Promise<void> {
@@ -427,9 +429,7 @@ function drawFlat(at: typeof own): void {
   const mode = moment.beat.scene === 7 && moment.beat.part === "bars" && !own ? "bars" : at ? "map" : moment.block !== undefined ? $("flat").dataset.mode! : "cast";
   const changed = $("flat").dataset.mode !== mode;
   $("flat").dataset.mode = mode;
-  // One list of bars: in the picture when it is their turn, beside it otherwise.
-  const home = mode === "bars" ? $("flat") : $("next-side");
-  if ($("next").parentElement !== home) home.append($("next"));
+  placeNext(mode === "bars");
   if (mode === "map" && at) {
     const wanted = `${at.block} ${at.head} ${brighten.checked}`;
     if (wanted !== mapped || heatmapOf !== now) {
@@ -446,6 +446,13 @@ function drawFlat(at: typeof own): void {
   }
 }
 let heatmapOf: Prepared | undefined;
+
+/** One list of bars: in the picture when it is their turn on the map, beside it otherwise. */
+function placeNext(inPicture: boolean): void {
+  const home = inPicture ? $("flat") : $("next-side");
+  if ($("next").parentElement !== home) home.append($("next"));
+  $("next-side").hidden = inPicture;
+}
 
 function showZoomControls(): void {
   zoomButton.hidden = !heatmap.canZoom;
@@ -850,8 +857,8 @@ async function start(): Promise<void> {
 
   theme = readTheme();
   heatmap = new Heatmap($("map"), theme, ({ row, col }, clicked) => {
-    // While the show plays, the pointer has to ask twice as clearly.
-    if (clicked || !player.playing) explore({ row, col });
+    // Passing over the map only reads it when a character is looking. A click always chooses.
+    if (clicked || looking()) explore({ row, col });
   });
   player = new Player({
     draw,

@@ -8,6 +8,7 @@ async function open(page: Page) {
   await expect(page.locator("#source")).toContainText(SAVED);
   await expect(page.locator("#load")).toBeEnabled();
   await page.getByRole("radio", { name: "2D view" }).check();
+  await page.locator("summary").click();
   await choose(page, 0, 0);
 }
 
@@ -228,7 +229,7 @@ test("a second visit downloads neither the model nor the runtime", async ({ page
   expect(stored.theirs).toBe(1);
 });
 
-test("stays responsive with 256 characters", async ({ page }) => {
+test("stays responsive with 256 characters", { tag: "@alone" }, async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
   const text = "First Citizen:\nBefore we proceed any further, hear me speak.\n\n".repeat(6).slice(0, 256);

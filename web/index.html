@@ -14,7 +14,7 @@
       <fieldset class="choice" id="view"><legend>View</legend></fieldset>
     </header>
 
-    <section aria-label="Your text">
+    <section class="entry" aria-label="Your text">
       <div class="composer">
         <label for="text">Your text</label>
         <textarea id="text" rows="1" spellcheck="false" autocapitalize="off" disabled></textarea>
@@ -22,11 +22,11 @@
         <button id="load" disabled>Load model</button>
       </div>
       <div class="starters">
+        <span id="status" role="status"></span>
         <span id="size"></span>
         <span id="starters"></span>
         <span id="source"></span>
       </div>
-      <p id="status" role="status"></p>
       <progress id="progress" max="100" hidden></progress>
       <p id="problem" role="alert"></p>
     </section>
@@ -46,11 +46,15 @@
               <div id="cast"></div>
               <div id="map-side">
                 <p class="axis">Columns: the character it looks at →</p>
-                <div class="map">
+                <div class="map" id="map-box">
                   <p class="axis rows">Rows: the character doing the looking →</p>
                   <div class="map-room">
                     <div id="map" tabindex="0" role="application" aria-label="Attention heatmap. Arrow keys move between cells; hold Shift to move ten."></div>
                   </div>
+                </div>
+                <div class="bar-row">
+                  <button id="zoom" class="quiet" aria-pressed="false" hidden>Zoom in</button>
+                  <span id="hint"></span>
                 </div>
               </div>
             </div>
@@ -91,10 +95,6 @@
               <button id="reset" class="quiet">Reset view</button>
             </div>
             <p class="how">Click a character to make it do the looking, or a lamp to change head. When the show is paused, point at a beam or character for its exact weight; on a touch screen, the first tap reads a character and the second selects it. Drag to turn. Click the stage first to zoom with the wheel; hold Shift and drag to move around when zoomed in.</p>
-          </div>
-          <div class="bar-row only-2d">
-            <button id="zoom" class="quiet" aria-pressed="false" hidden>Zoom in</button>
-            <span id="hint"></span>
           </div>
           <div class="bar-row">
             <label class="toggle"><input type="checkbox" id="brighten" /> Brighten faint heads</label>

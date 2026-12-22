@@ -432,9 +432,10 @@ export function revolve(d: Dimensions): THREE.Object3D {
 
 /** Act 5: posts standing in a half circle, joined by two hoops. Only the outer ones are lit. */
 export function colonnade(d: Dimensions): THREE.Object3D {
-  const wide = d.half + 0.2;
+  const wide = d.half + 1.1;
   const deep = d.front - 1.4 - (d.back + 0.6);
-  const at = (turn: number, y: number) => new THREE.Vector3(Math.sin(turn) * wide, y, d.front - 1.4 - Math.cos(turn) * deep);
+  // Squarer than an ellipse, so the columns stay clear of the ends of every row, also when seen from the side.
+  const at = (turn: number, y: number) => new THREE.Vector3(Math.sign(turn) * Math.sqrt(Math.abs(Math.sin(turn))) * wide, y, d.front - 1.4 - Math.cos(turn) * deep);
   const height = d.top - 2.6;
   const posts: THREE.BufferGeometry[] = [];
   const count = 16;

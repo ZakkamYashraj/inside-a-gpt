@@ -31,9 +31,12 @@ textarea:placeholder-shown { field-sizing: fixed; height: 2.5rem; white-space: n
 .starters { margin-top: 0.3rem; font-size: 0.85rem; }
 #starters button { font: 0.85rem var(--font-value); text-transform: none; letter-spacing: 0; background: transparent; padding: 0.15rem 0.6rem; min-height: 1.8rem; }
 #source { margin-left: auto; padding-left: 0.6rem; border-left: 4px solid var(--tungsten); }
-#status, #hint, #scale-note, #view-note, #offer, .key { font-size: 0.85rem; }
-#status, #view-note { margin: 0.2rem 0; }
-progress { display: block; width: 100%; height: 0.6rem; accent-color: var(--tungsten); }
+#hint, #scale-note, #view-note, #offer, .key { font-size: 0.85rem; }
+#view-note { margin: 0.2rem 0; }
+/* News about the model takes the place of the words about downloading it, so nothing below moves. */
+#status:empty, #status:not(:empty) + #size { display: none; }
+.entry { position: relative; }
+progress { position: absolute; inset: auto 0 -0.4rem; display: block; width: 100%; height: 0.3rem; accent-color: var(--tungsten); }
 #problem { white-space: pre-line; color: var(--tungsten); }
 
 /* ---- Rows of radio buttons ---- */
@@ -111,6 +114,7 @@ section, .side { min-width: 0; }
 #cast { font: 700 1.1rem/1.5 var(--font-value); max-height: 9rem; overflow: auto; position: relative; }
 [data-mode="map"] #cast { display: none; }
 .flat[data-mode="bars"] #next { font-size: 0.95rem; }
+.flat[data-mode="bars"] #next button, .flat[data-mode="bars"] #next .rest { grid-template-columns: 10rem 1fr 4.5rem; }
 .axis { font-size: 0.85rem; margin: 0.2rem 0; }
 .map { display: flex; align-items: flex-start; gap: 4px; }
 .axis.rows { writing-mode: vertical-rl; transform: rotate(180deg); margin: 0; color: var(--cue); flex: none; align-self: stretch; text-align: right; }

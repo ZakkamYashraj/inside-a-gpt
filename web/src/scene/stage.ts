@@ -389,10 +389,8 @@ export class Stage {
 
   /** Zoom and shift that make the wanted part of the stage fill the picture, whatever its shape. */
   private framing(): { zoom: number; x: number; y: number } {
-    const whole = { zoom: 1, x: 0, y: 0 };
     const { at, was = at, move } = this.scenery.camera;
     const fit = (what: Frame) => {
-      if (what === "whole") return whole;
       const first = what === "lead" ? this.chars.length - this.closeUp : 0;
       const corners: Point[] = [];
       this.standing.forEach(([x, y, z], i) => {
@@ -406,7 +404,12 @@ export class Stage {
       const seen = corners.map((p) => this.project(p));
       const [left, right] = [Math.min(...seen.map((p) => p.x)), Math.max(...seen.map((p) => p.x))];
       const [bottom, top] = [Math.min(...seen.map((p) => p.y)), Math.max(...seen.map((p) => p.y))];
-      const zoom = Math.min(4, Math.max(1, Math.min((what === "lead" ? 2 : 1.92) / (right - left), 1.88 / (top - bottom))));
+      if (what === "whole") {
+        // The stage as it is. Only from the steepest angles must it shift, so nobody leaves the picture.
+        const shift = (min: number, max: number) => Math.max(0, -0.97 - min) - Math.max(0, max - 0.97);
+        return { zoom: 1, x: shift(left, right), y: shift(bottom, top) };
+      }
+      const zoom = Math.min(4, Math.max(what === "lead" ? 1 : 0.8, Math.min((what === "lead" ? 2 : 1.92) / (right - left), 1.88 / (top - bottom))));
       // The close-up starts at the top of the front row, so no half of another row shows above it.
       if (what === "lead") return { zoom, x: (-(left + right) / 2) * zoom, y: 0.95 - top * zoom };
       return { zoom, x: (-(left + right) / 2) * zoom, y: (-(bottom + top) / 2) * zoom };

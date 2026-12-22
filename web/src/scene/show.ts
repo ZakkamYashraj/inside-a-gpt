@@ -77,9 +77,9 @@ export const CAPTIONS = {
 
 /** How the head was chosen, and how far its attention is spread. */
 export function headNote(head: number, weights: ArrayLike<number>): string {
-  const spread = mostOf(weights).length;
-  const strongest = Math.max(...Array.from(weights));
-  return `Head ${head + 1} shown: strongest single beam from the last character (${formatWeight(strongest)}). ${spread === 1 ? "This beam carries" : `These ${spread} beams carry`} at least 90% of its attention. All six heads ran.`;
+  const count = mostOf(weights).length;
+  const strongest = formatWeight(Math.max(...Array.from(weights)));
+  return `Head ${head + 1} has the strongest single weight (${strongest}). ${count === 1 ? "One character holds" : `${count} characters hold`} at least 90%. All six heads ran.`;
 }
 
 /** A character's 384 numbers. `step` 0 is on entry, then after each block. */

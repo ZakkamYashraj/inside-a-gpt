@@ -61,6 +61,8 @@ export class Theatre {
     piece.object.visible = u > 0;
     if (!u) return;
     piece.enter(u);
+    // Nor may the front arch cross their numbers, so it grows taller.
+    if (piece.object.name === "arches") piece.object.children[0].scale.y = 1 + rise / this.size.top;
     if (!piece.cloth) return;
     const { sides, flats, top } = piece.cloth;
     const { half } = this.size;
@@ -85,6 +87,7 @@ export class Theatre {
     let object = this.grounds.get(name);
     if (!object) {
       this.grounds.set(name, (object = build()));
+      object.name = name;
       object.visible = false;
       this.group.add(object);
     }
@@ -109,6 +112,7 @@ export class Theatre {
     let piece = this.pieces.get(name);
     if (!piece) {
       const object = build();
+      object.name = name;
       this.pieces.set(name, (piece = { object, enter: (u) => enter(object, 1 - u) }));
       object.visible = false;
       this.group.add(object);

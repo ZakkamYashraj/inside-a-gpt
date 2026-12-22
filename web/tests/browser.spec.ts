@@ -10,6 +10,9 @@ const SITE = process.env.SITE_URL;
 const BASE = SITE ?? "http://127.0.0.1:4173/inside-a-gpt/";
 const report: Record<string, unknown> = {};
 
+// One worker, because the tests in this file fill in one report.
+test.describe.configure({ mode: "default" });
+
 test.afterAll(() => {
   mkdirSync(new URL("../test-results/", import.meta.url), { recursive: true });
   writeFileSync(new URL(`../test-results/report${SITE ? "-live" : ""}.json`, import.meta.url), JSON.stringify(report, null, 2));
@@ -183,7 +186,7 @@ test("explains rejected characters and drops nothing", async ({ page }) => {
   await expect(page.locator("#problem")).toHaveText("");
 });
 
-test("time per run", async ({ page }) => {
+test("time per run", { tag: "@alone" }, async ({ page }) => {
   await open(page);
   const longest = manifest.prompts.find((p: any) => p.ids.length === 256).text as string;
   await page.evaluate(() => (window as any).insideGpt.load().then(() => {}));

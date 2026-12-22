@@ -149,8 +149,9 @@ export interface Moment {
   words: Words;
   /** While playing, when it goes by too fast to read the rest. */
   brief?: Words;
-  /** Technical notes, shown when paused. */
+  /** Technical notes, shown when paused. The second list is about things only the 3D stage has. */
   notes: string[];
+  stageNotes: string[];
   scenery: Scenery;
   panel: PanelState;
   /** Under each front-row character, now that the view is close: its size before, then after as well. */
@@ -214,7 +215,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
     ...changes,
     ...(fixed && { camera: { at: FRONT, move: 1 } }),
   });
-  const base = { beat, looking: false, notes: [] as string[], ready: false };
+  const base = { beat, looking: false, notes: [] as string[], stageNotes: [] as string[], ready: false };
 
   switch (beat.part) {
     case "entrance": {
@@ -225,7 +226,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
           caption: CAPTIONS.entrance,
           sentence: u < long ? "The characters walk on in reading order." : `${chars.length} character${chars.length > 1 ? "s" : ""}, in reading order.`,
         },
-        notes: ["A tile’s place on the stage is layout, not data."],
+        stageNotes: ["A tile’s place on the stage is layout, not data."],
         scenery: scenery({ curtain: open, numbers: open === 1 ? share(u, 0.9, 1.1) : 0, enter: entering(now.rows, u), strips: { each: steps[0].each.map((v) => v.map(() => 0)), top: steps[0].top } }),
         panel: { ...panel(0), top: undefined },
       };
@@ -246,7 +247,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
             ? risen < 1 ? "Each character is getting its own list of numbers." : "Each character now carries 384 numbers."
             : `${capital(it)} ${risen < 1 ? "is getting" : "has"} its own list of 384 numbers.`,
         },
-        notes: [`Under each character: its 384 numbers as ${STRIP.each} averages. Full bar = ${small(top)}.`],
+        stageNotes: [`Under each character: its 384 numbers as ${STRIP.each} averages. Full bar = ${small(top)}.`],
         scenery: scenery({
           strips: { each: each.map(raise), top },
           ...(first
@@ -284,7 +285,8 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
             sentence: arrived ? block.character : started ? `${capital(me)} starts looking.` : b ? `Block ${b + 1} begins with the numbers block ${b} left.` : "Block 1 begins.",
             habit: arrived ? block.habit : undefined,
           },
-          notes: arrived ? [block.note, ...(hairlines ? ["Thin lines trace the beams. Only the glow shows weight."] : marks)] : marks,
+          notes: arrived ? [block.note] : [],
+          stageNotes: arrived && hairlines ? ["Thin lines trace the beams. Only the glow shows weight."] : marks,
           scenery: scenery({
             set: { act: (b + 1) as Act, was: (b || 1) as Act, change: b ? moved : 1 },
             camera: { was: came, at: seat, move: moved },
@@ -315,7 +317,8 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
             sentence: added < 1 ? block.character : "Every character has added what it looked at to its own numbers.",
             habit: added < 1 ? block.habit : undefined,
           },
-          notes: [`All six heads add their results. Small strips: full bar ${small(entry.top)} → ${small(after.top)}.`],
+          notes: ["All six heads add their results."],
+          stageNotes: [`Small strips: full bar ${small(entry.top)} → ${small(after.top)}.`],
           scenery: scenery({
             set: { act: (b + 1) as Act, change: 1 },
             camera: { at: seat, move: 1 },
@@ -350,7 +353,8 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
               ? "Each character is working on its own numbers."
               : `In block ${b + 1}, ${me}’s overall size went from ${entry.length.toFixed(1)} to ${after.length.toFixed(1)}.`,
         },
-        notes: [`Wide dim bars: before. Bright bars: after.${near ? " Below them: each character’s own overall size." : ""}`, `Small strips: full bar = ${small(after.top)}.`],
+        notes: ["Wide dim bars: before. Bright bars: after."],
+        stageNotes: [`${near ? "Under each character: its own overall size. " : ""}Small strips: full bar = ${small(after.top)}.`],
         scenery: scenery({
           set: { act: (b + 1) as Act, change: 1 },
           camera: closeUp ? { was: seat, at: { ...seat, frame: "lead" }, move: ease(u, 0, 0.4) } : { at: seat, move: 1 },
@@ -383,7 +387,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
           caption: auto ? CAPTIONS.autoPick : CAPTIONS.pick,
           sentence: arrived ? `${capital(it)} is now the last of ${chars.length} characters.` : `${capital(it)} walks on. It had a ${shortPercent(best[picked!].p)} chance.`,
         },
-        notes: ["Dim bars: the run before this pick.", "The strips are from that run too."],
+        stageNotes: ["Dim bars: the run before this pick.", "The strips are from that run too."],
         scenery: scenery({
           strips: { each: steps[6].each, top: before!.steps[6].top },
           lamps: 0,
@@ -406,7 +410,8 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
         head,
         words: { caption: block.caption, sentence: block.character, habit: block.habit },
         brief: { caption: CAPTIONS.again, sentence: "Earlier characters cannot look ahead, so their numbers stay the same." },
-        notes: [block.note, `Strips: after this block. Small strips: full bar = ${small(after.top)}.`],
+        notes: [block.note],
+        stageNotes: [`Strips: after this block. Small strips: full bar = ${small(after.top)}.`],
         scenery: scenery({ strips: { each: after.each, top: after.top }, quiet: false, readings, beams, hairlines }),
         // One steady tag: six of them, coming and going, would flicker.
         panel: { ...panel(b + 1), fresh: "New scale each block" },
@@ -428,7 +433,7 @@ export function momentAt(program: Program, time: number, fixed = false): Moment 
             : "The last character’s numbers become a chance for every possible next character.",
           habit: full && ready ? `The model reads at most ${MOST_READ} characters, so nothing more can be picked.` : undefined,
         },
-        notes: [ready ? "Bar height is the chance the model gives each character." : "The bars grow to their values.", ...(program.kind === "quick" ? ["All six blocks ran for this character too."] : [])],
+        notes: [ready ? "Each bar is the chance the model gives each character." : "The bars grow to their values.", ...(program.kind === "quick" ? ["All six blocks ran for this character too."] : [])],
         scenery: scenery({
           ...(first && { set: { was: 6, act: home, change: ease(u, 0, change) }, camera: { was: SEATS[5], at: FRONT, move: ease(u, 0, change) } }),
           strips: { each: steps[6].each, top: steps[6].top },

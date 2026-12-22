@@ -1,20 +1,26 @@
-/** The 3D view: what is drawn equals the Trace, and it only loads and moves when it should. */
+/** Looking around on the 3D stage: what is drawn equals the Trace, and it only loads when it should. show.spec.ts tests the show. */
 import { expect, test, type Page } from "@playwright/test";
 
 const LOW = [0x12, 0x11, 0x0f];
 
-/** Open in 3D with the curtain already up. */
+/** Open in 3D without the show, looking at block 5, head 1. */
 async function open(page: Page) {
-  await page.addInitScript(() => sessionStorage.setItem("inside-a-gpt:opened", "yes"));
+  await page.addInitScript(() => sessionStorage.setItem("inside-a-gpt:played", "yes"));
   await page.goto("./");
   await ready(page);
+  await page.locator("summary").click();
+  await choose(page, 4, 0);
 }
 const ready = (page: Page) =>
-  page.waitForFunction(() => (window as any).insideGpt?.stage() && document.getElementById("beams")!.textContent, null, { timeout: 30_000 });
+  page.waitForFunction(() => (window as any).insideGpt?.stage()?.shown, null, { timeout: 30_000 });
 
 const choose = async (page: Page, block: number, head: number) => {
   await page.getByRole("radio", { name: `Block ${block + 1}` }).check();
-  await page.getByRole("radio", { name: `Head ${head + 1}` }).check();
+  // An event, because a click does nothing when the show has already marked this head.
+  await page.getByRole("radio", { name: `Head ${head + 1}` }).evaluate((radio: HTMLInputElement) => {
+    radio.checked = true;
+    radio.dispatchEvent(new Event("change"));
+  });
 };
 
 const weight = (page: Page, block: number, head: number, from: number, to: number) =>
@@ -79,10 +85,13 @@ test("a beam's centre line is exactly the head's colour times the weight, and no
     const gpt = (window as any).insideGpt;
     const stage = gpt.stage();
     stage.setCalm(true);
+    // This is about colour. From the highest seats a lamp can hang in front of part of a beam; the next tests count that.
+    stage.lamps.group.visible = false;
     const gl = stage.renderer.getContext();
     const [W, H] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
     const grab = (beams: boolean) => {
       stage.beams.visible = beams;
+      stage.lamps.group.visible = false;
       stage.render();
       const pixels = new Uint8Array(W * H * 4);
       gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -179,9 +188,13 @@ test("the edges fade, and an outline does not change the beam", async ({ page })
 for (const [name, text] of [["the saved run", ""], ["64 characters", "First Citizen:\nBefore we proceed any further, hear me speak.\n\nAl"]])
 test(`from every allowed angle, the selected tile covers nobody and its own beam can be seen: ${name}`, async ({ page }) => {
   await open(page);
-  const r = await page.evaluate(async (longer) => {
+  if (text) {
+    await page.fill("#text", text);
+    await page.waitForFunction((length) => (window as any).insideGpt.stage().chars.length === length, text.length, { timeout: 60_000 });
+    await choose(page, 4, 0);
+  }
+  const r = await page.evaluate(() => {
     const stage = (window as any).insideGpt.stage();
-    if (longer) stage.setTrace((await (window as any).insideGpt.run(longer)).trace);
     stage.setCalm(true);
     const gl = stage.renderer.getContext();
     const [W, H] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
@@ -221,11 +234,6 @@ test(`from every allowed angle, the selected tile covers nobody and its own beam
           stage.setArcs(stage.beams, [stage.arcs[from]]);
           stage.beams.geometry.attributes.level.setX(0, 1);
           stage.beams.geometry.attributes.level.needsUpdate = true;
-          stage.beams.visible = false;
-          stage.render();
-          const behind = new Uint8Array(W * H * 4);
-          gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, behind);
-          stage.beams.visible = true;
           stage.render();
           const front = new Uint8Array(W * H * 4);
           gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, front);
@@ -235,18 +243,17 @@ test(`from every allowed angle, the selected tile covers nobody and its own beam
             const p = stage.beamPoint(from, t);
             const at = (Math.floor((1 - p.y / stage.canvas.clientHeight) * H) * W + Math.floor((p.x / stage.canvas.clientWidth) * W)) * 4;
             points++;
-            // In front of everything, with near-black behind it, so even a weak beam shows.
-            if (front[at] > 150 && [0, 1, 2].every((k) => behind[at + k] <= [18, 17, 15][k])) clear++;
+            if (front[at] > 150) clear++; // in front of everything
           }
           if (clear / points < least.share) least = { share: clear / points, where: `from ${from} turn ${turn} lift ${lift}` };
         }
       }
     }
     return { covered: covered.slice(0, 5), count: covered.length, least };
-  }, text);
+  });
   console.log("least visible share of a beam to itself:", r.least);
   expect(r.covered, `${r.count} covered`).toEqual([]);
-  expect(r.least.share, r.least.where).toBeGreaterThan(0.4);
+  expect(r.least.share, r.least.where).toBeGreaterThan(0.85);
 });
 
 test("pointing, clicking, lamps and keys all read the Trace", async ({ page }) => {
@@ -284,10 +291,10 @@ test("pointing, clicking, lamps and keys all read the Trace", async ({ page }) =
   await page.mouse.move(later.x, later.y);
   await expect(page.locator("#readout .weight")).toHaveText("Blocked");
 
-  // Keys: the next character, then its beams from strongest to weakest.
+  // The next character, then with the keys its beams from strongest to weakest.
   await page.mouse.move(0, 0);
   await page.locator("#stage").focus();
-  await page.keyboard.press("ArrowRight");
+  await page.locator("#following").dispatchEvent("click");
   const seen: number[] = [];
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press("ArrowDown");
@@ -364,51 +371,6 @@ test("switching views keeps the text, character, block and head", async ({ page 
   expect(await page.evaluate(() => (window as any).insideGpt.stage().shown)).toMatchObject({ block: 2, head: 3, from: 23, to: 20 });
 });
 
-test("the opening plays once, can be skipped, and then nothing moves", async ({ page }) => {
-  await page.goto("./");
-  await ready(page);
-  const opening = () => page.evaluate(() => (window as any).insideGpt.stage().opening as boolean);
-  await expect(page.locator("#skip")).toBeVisible();
-  expect(await opening()).toBe(true);
-  await page.click("#skip");
-  expect(await opening()).toBe(false);
-  await expect(page.locator("#skip")).toBeHidden();
-
-  const frames = () => page.evaluate(() => (window as any).insideGpt.stage().renderer.info.render.frame as number);
-  await page.waitForTimeout(500);
-  const before = await frames();
-  await page.waitForTimeout(1500);
-  expect(await frames()).toBe(before);
-
-  await page.reload();
-  await ready(page);
-  expect(await opening()).toBe(false);
-  await expect(page.locator("#skip")).toBeHidden();
-});
-
-test("the opening takes about two seconds", async ({ page }) => {
-  await page.goto("./");
-  await ready(page);
-  const ms = await page.evaluate(async () => {
-    const stage = (window as any).insideGpt.stage();
-    while (stage.opening) await new Promise(requestAnimationFrame);
-    return performance.now() - stage.curtain.start;
-  });
-  expect(ms).toBeGreaterThan(1900);
-  expect(ms).toBeLessThan(2600);
-});
-
-test("play walks through the text and pause stops it", async ({ page }) => {
-  await open(page);
-  await page.click("#play");
-  await expect.poll(async () => (await readout(page)).from, { timeout: 8000 }).toBe(2);
-  await page.click("#play");
-  await expect(page.locator("#play")).toHaveText("Play");
-  const { from } = await readout(page);
-  await page.waitForTimeout(1500);
-  expect((await readout(page)).from).toBe(from);
-});
-
 test("brightening and one colour change the colour, not the values", async ({ page }) => {
   await open(page);
   await choose(page, 1, 3);
@@ -425,16 +387,6 @@ test("brightening and one colour change the colour, not the values", async ({ pa
   await expect(page.locator("#scale-note")).toContainText("Scale changes with the head");
 });
 
-test("the saved run suggests block 1, head 1", async ({ page }) => {
-  await open(page);
-  await expect(page.locator("#pattern")).toContainText("doesn't match any of the simple habits this page checks for");
-  await expect(page.locator("#try")).toHaveText("Try next: block 1, head 1");
-  await page.click("#try");
-  await expect(page.getByRole("radio", { name: "Block 1" })).toBeChecked();
-  await expect(page.locator("#pattern")).toContainText("mostly looks at the previous character (average weight 0.931)");
-  await expect(page.locator("#try")).toBeHidden();
-});
-
 for (const [name, options] of [
   ["a phone", { viewport: { width: 375, height: 740 }, hasTouch: true, isMobile: true }],
   ["reduced motion", { reducedMotion: "reduce" }],
@@ -448,7 +400,7 @@ for (const [name, options] of [
     await expect(page.locator("#source")).toContainText("Saved run");
     await expect(page.locator("#load")).toBeEnabled();
     await page.waitForLoadState("networkidle");
-    await expect(page.locator("#map")).toBeVisible();
+    await expect(page.locator("#flat #next")).toBeVisible();
     await expect(page.locator("#stage")).toBeHidden();
     expect(scripts).toEqual([]);
 
@@ -456,8 +408,7 @@ for (const [name, options] of [
     await ready(page);
     expect(scripts).toHaveLength(1);
     await expect(page.locator("#stage canvas")).toBeVisible();
-    if (name === "reduced motion") expect(await page.evaluate(() => (window as any).insideGpt.stage().opening)).toBe(false);
-    else expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    if (name === "a phone") expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     await context.close();
   });
 }
@@ -471,7 +422,7 @@ test("a browser without 3D graphics gets the 2D view and a reason", async ({ pag
   });
   await page.goto("./");
   await expect(page.locator("#view-note")).toContainText("could not start");
-  await expect(page.locator("#map")).toBeVisible();
+  await expect(page.locator("#flat")).toBeVisible();
   await expect(page.getByRole("radio", { name: "3D view" })).toBeDisabled();
 });
 
@@ -481,11 +432,11 @@ test("texts over 64 characters stay in 2D, uncut, and shorter ones come back", a
   const shown = () => page.evaluate(() => (window as any).insideGpt.shown().text as string);
   await page.fill("#text", text.slice(0, 65));
   await expect.poll(shown, { timeout: 60_000 }).toBe(text.slice(0, 65));
-  await expect(page.locator("#map")).toBeVisible();
-  await expect(page.locator("#view-note")).toContainText("up to 64 characters");
+  await expect(page.locator("#flat")).toBeVisible();
+  await expect(page.locator("#view-note")).toHaveText("The 3D stage holds up to 64 characters, so the show goes on in 2D. Nothing was cut.");
   await page.fill("#text", text.slice(0, 64));
   await expect.poll(shown, { timeout: 60_000 }).toBe(text.slice(0, 64));
   await expect(page.locator("#stage")).toBeVisible();
-  await expect(page.locator("#view-note")).toHaveText("");
+  await expect(page.locator("#view-note")).toContainText("No places left");
   expect(await page.evaluate(() => (window as any).insideGpt.stage().chars.length)).toBe(64);
 });
