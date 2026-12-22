@@ -34,13 +34,21 @@ const WIDE = 8;
 
 /**
  * At most 8 words, for someone who knows nothing about AI. It says what the weights show, never
- * why, and must hold for any text: "looks at" needs more than half of the attention.
+ * why, and must hold for any text: "looks at" needs more than half of the attention. `again` is
+ * for a block whose caption an earlier block has already used.
  */
-export function actCaption(weights: ArrayLike<number>): string {
+export function actCaption(weights: ArrayLike<number>, again = false): string {
   const lead = weights.length - 1;
-  if (lead === 0) return "The only character can only look at itself";
+  if (lead === 0) return again ? "Again, it can only look at itself" : "The only character can only look at itself";
   const most = mostOf(weights);
   const best = most[0];
+  if (again) {
+    if (weights[best] < FAINT) return most.length < WIDE ? `Again, attention splits between ${most.length} characters` : "Again, attention is spread widely";
+    const back = lead - best;
+    const [itself, one, far] = weights[best] > MOSTLY ? ["looks mostly at itself", "looks one back", "looks"] : ["returns to itself", "reaches one back", "reaches"];
+    const who = weights[best] > MOSTLY ? "the last character" : "the strongest beam";
+    return `Again, ${who} ${back === 0 ? itself : back === 1 ? one : best === 0 ? `${far} ${far === "looks" ? "at the first" : "the first character"}` : `${far} ${back} places back`}`;
+  }
   if (weights[best] < FAINT) return most.length < WIDE ? `This head splits its attention between ${most.length} characters` : "This head spreads its attention widely";
   const back = lead - best;
   if (weights[best] > MOSTLY) {
@@ -55,10 +63,16 @@ export const CAPTIONS = {
   entrance: "Each tile is one character of the text",
   strips: "Each character becomes a list of numbers",
   update: "Each character updates on its own",
+  updateAgain: "Again, each character updates on its own",
+  bars: "How likely is each next character?",
   finale: "Pick what comes next",
   /** The model cannot read a longer text, so nothing can be picked. */
   full: "This text is full, so picking stops",
   pick: "Your pick joins the text",
+  autoPick: "The top choice joins the text",
+  strip: "The new character becomes a list of numbers",
+  /** Over all six blocks of a repeat, which pass too fast for a caption each. */
+  again: "The same six blocks, for the longer text",
 };
 
 /** How the head was chosen, and how far its attention is spread. */

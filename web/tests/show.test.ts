@@ -1,9 +1,11 @@
 /** The show's captions, chosen heads, strips and bars, against the saved run. */
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { describeCharacter } from "../src/view/character";
+import { formatWeight } from "../src/view/format";
 import { loadSavedPick, loadSavedTrace } from "../src/saved";
 import { actCaption, averages, axisTop, CAPTIONS, chooseHead, FAINT, finaleBars, halfwayOf, leadOf, lengthOf, mostOf, STRIP, stripTop, vectorOf } from "../src/scene/show";
-import { BEATS, LENGTH, momentAt, prepare } from "../src/scene/motion";
+import { flight, joined, momentAt, prepare, repeat, sceneTime, type Program } from "../src/scene/motion";
 import { attentionRow, softmax } from "../src/trace";
 
 vi.stubGlobal("fetch", async (url: string) => new Response(readFileSync(`public/${url}`)));
@@ -34,13 +36,25 @@ describe("captions", () => {
   });
 
   /** Reads a caption back and checks it against the weights, without using the page's own rules. */
-  function untrue(caption: string, weights: number[]): string | undefined {
+  function untrue(caption: string, weights: number[], again = false): string | undefined {
     const last = weights.length - 1;
     const top = Math.max(...weights);
     const at = weights.indexOf(top);
     const sorted = [...weights].sort((a, b) => b - a);
     const share = (n: number) => sorted.slice(0, n).reduce((a, b) => a + b, 0);
-    const claims: [RegExp, (n: number) => boolean][] = [
+    const claims: [RegExp, (n: number) => boolean][] = again ? [
+      [/^Again, it can only look at itself$/, () => last === 0],
+      [/^Again, the last character looks mostly at itself$/, () => at === last && top > 0.5],
+      [/^Again, the last character looks one back$/, () => at === last - 1 && top > 0.5],
+      [/^Again, the last character looks at the first$/, () => at === 0 && top > 0.5],
+      [/^Again, the last character looks (\d+) places back$/, (n) => at === last - n && n > 1 && top > 0.5],
+      [/^Again, the strongest beam returns to itself$/, () => at === last],
+      [/^Again, the strongest beam reaches one back$/, () => at === last - 1],
+      [/^Again, the strongest beam reaches the first character$/, () => at === 0],
+      [/^Again, the strongest beam reaches (\d+) places back$/, (n) => at === last - n && n > 1],
+      [/^Again, attention splits between (\d+) characters$/, (n) => top < 0.25 && share(n) >= 0.9 && share(n - 1) < 0.9],
+      [/^Again, attention is spread widely$/, () => top < 0.25 && share(7) < 0.9],
+    ] : [
       [/only character/, () => last === 0],
       [/looks at the one before$/, () => at === last - 1 && top > 0.5],
       [/looks mostly at itself$/, () => at === last && top > 0.5],
@@ -72,6 +86,7 @@ describe("captions", () => {
         const weights = Array.from(values.subarray(end - ids.length, end));
         const caption = actCaption(weights);
         expect(untrue(caption, weights)).toBeUndefined();
+        expect(untrue(actCaption(weights, true), weights, true)).toBeUndefined();
         seen.add(caption.replace(/\d+/, "N"));
       }
     }
@@ -147,23 +162,48 @@ describe("bars", () => {
   });
 });
 
-describe("the timeline of block 1", () => {
-  const p = prepare(trace);
-  const at = (t: number) => momentAt(p, t);
-  it("holds only real values at the end of every beat", () => {
-    const ends = BEATS.map(({ end }) => at(end));
-    const expected = [undefined, (i: number) => vectorOf(trace, 0, i), (i: number) => vectorOf(trace, 0, i), (i: number) => halfwayOf(trace, 0, i), (i: number) => vectorOf(trace, 1, i)];
-    ends.forEach(({ beat, scenery, panel }, k) => {
-      expect(beat).toBe(k);
-      const real = expected[k];
-      scenery.strips.each.forEach((bars, i) => expect(bars).toEqual(real ? averages(real(i), STRIP.each) : bars.map(() => expect.closeTo(0, 9))));
-      if (real) expect(panel.values).toEqual(averages(real(lead), STRIP.lead));
-    });
+describe("the flight", () => {
+  const p = prepare(trace, chars);
+  const show = flight(p);
+  const at = (t: number) => momentAt(show, t);
+  const every = (program: Program, step: number) => Array.from({ length: Math.floor(program.length / step) + 1 }, (_, i) => i * step);
+  const start = (block: number) => show.beats.find((b) => b.scene === block)!.start;
+
+  it("lasts 24.8 seconds in 21 steps, with no gaps", () => {
+    expect(show.length).toBeCloseTo(24.8, 9);
+    expect(show.beats).toHaveLength(21);
+    show.beats.forEach((b, i) => expect(b.start).toBe(i ? show.beats[i - 1].end : 0));
+    const lasting = (block: number) => show.beats.filter((b) => b.scene === block).reduce((s, b) => s + b.end - b.start, 0);
+    [4.2, 3, 3, 3, 3, 2.4].forEach((seconds, b) => expect(lasting(b + 1)).toBeCloseTo(seconds, 9));
   });
+
+  it("holds only real values at the end of every step", () => {
+    for (const { part, scene, end } of show.beats) {
+      const { scenery, panel, head } = at(end);
+      const b = scene - 1;
+      const real = (i: number) => (part === "heads" ? halfwayOf(trace, b, i) : vectorOf(trace, part === "bars" ? 6 : part === "update" ? b + 1 : Math.max(0, b), i));
+      if (part === "entrance") {
+        expect(scenery.strips.each.flat().every((v) => v === 0)).toBe(true);
+        continue;
+      }
+      scenery.strips.each.forEach((bars, i) => expect(bars).toEqual(averages(real(i), STRIP.each)));
+      expect(panel.values).toEqual(averages(real(lead), STRIP.lead));
+      if (part !== "block") continue;
+      expect(head).toBe(chooseHead(trace, b).head);
+      expect(scenery.reach).toBe(1);
+      expect(scenery.beams).toEqual(mostOf(attentionRow(trace, b, head!, lead)));
+      expect(scenery.readings).toEqual(chooseHead(trace, b).strongest.map(formatWeight));
+    }
+  });
+
   it("never changes a value while the scale is moving", () => {
-    for (let t = 4.6; t <= 4.9; t += 0.02) expect(at(t).panel.values).toEqual(at(4.6).panel.values);
-    expect(at(4.75).scenery.strips.top).toBeGreaterThan(at(4.6).scenery.strips.top);
+    for (const { start, end } of show.beats.filter((b) => b.part === "heads")) {
+      const middle = (start + end) / 2;
+      for (let t = start + 0.001; t <= middle; t += 0.02) expect(at(t).panel.values).toEqual(at(start).panel.values);
+      expect(at(middle).panel.top).toBeCloseTo(at(end).panel.top!, 9);
+    }
   });
+
   it("brings everyone on in order, without overtaking", () => {
     for (let t = 0; t <= 1.8; t += 0.1) {
       const enter = at(t).scenery.enter!;
@@ -174,7 +214,110 @@ describe("the timeline of block 1", () => {
       }
     }
     expect(new Set(at(1.8).scenery.enter)).toEqual(new Set([1]));
-    expect(at(LENGTH).beat).toBe(BEATS.length - 1);
+  });
+
+  it("writes a new size only once the bars have grown", () => {
+    for (const { scene, start, end } of show.beats.filter((b) => b.part === "update")) {
+      const next = p.steps[scene].length.toFixed(1);
+      let grown = 0;
+      for (let t = start + 0.001; t <= end; t += 0.02) {
+        const { panel, sizes, words } = at(t);
+        if (panel.grown === 1) grown = Math.max(grown, end - t);
+        else {
+          expect(sizes).not.toBe("both");
+          expect(words.sentence).not.toContain(next);
+        }
+      }
+      // Block 1 is held 0.8 s longer than the first version, which held it 0.4 s.
+      if (scene === 1) expect(grown).toBeGreaterThan(1.15);
+    }
+  });
+
+  it("marks no head and says nothing about looking before the beam starts", () => {
+    for (const t of every(show, 0.05)) {
+      const { head, looking, words, scenery, beat } = at(t);
+      if (head === undefined) {
+        expect(scenery.quiet).toBe(true);
+        expect(looking).toBe(false);
+        expect(words.habit).toBeUndefined();
+        expect(words.sentence).not.toMatch(/look/);
+        if (beat.part === "block") expect(words.caption).toBe("");
+      } else if (beat.part === "block" && scenery.reach! < 1) {
+        expect(words.sentence).toBe("This space starts looking.");
+      }
+    }
+    for (let block = 0; block < 6; block++) {
+      const { words } = at(sceneTime(show, block + 1));
+      expect(words.sentence).toBe(describeCharacter(attentionRow(trace, block, chooseHead(trace, block).head, lead), lead, p.chars));
+    }
+    // Lamp readings come with the beam, not before.
+    for (const block of [1, 2, 3, 4, 5, 6]) expect(at(start(block) + 0.2).scenery.readings).toBeUndefined();
+  });
+
+  it("says so when a caption comes back", () => {
+    const captions = p.blocks.map((b) => b.caption);
+    expect(captions[0]).toBe("The last character looks at the one before");
+    expect(captions[2]).toBe("Again, the last character looks one back");
+    expect(new Set(captions).size).toBe(captions.length);
+    const all = [...captions, ...show.beats.flatMap((b) => [at(b.start + 0.01).words.caption, at(b.end).words.caption])];
+    for (const caption of all) expect(words(caption)).toBeLessThanOrEqual(8);
+    expect(at(show.beats.find((b) => b.part === "update" && b.scene === 2)!.end).words.caption).toMatch(/^Again, /);
+  });
+
+  it("keeps lamp numbers away while the set changes", () => {
+    for (const t of every(show, 0.02)) {
+      const { scenery } = at(t);
+      if (scenery.set.change < 1 || (scenery.curtain ?? 1) < 1) expect(scenery.numbers).toBe(0);
+    }
+  });
+
+  it("keeps one seat throughout with reduced motion", () => {
+    for (const { end } of show.beats) expect(momentAt(show, end, true).scenery.camera).toEqual({ at: at(0).scenery.camera.at, move: 1 });
+  });
+});
+
+describe("the repeat after a pick", async () => {
+  const p = prepare(trace, chars);
+  const after = joined(await loadSavedPick("", trace, best[0].id, chars[best[0].id]), p);
+
+  it("lasts 5 seconds, or 1.5 inside a word", () => {
+    expect(repeat(after, p, 0).length).toBeCloseTo(5, 9);
+    expect(repeat(after, p, 0, true, true).length).toBeCloseTo(1.5, 9);
+  });
+
+  it("keeps the set still and the rows as they were", () => {
+    expect(after.rows).toEqual([17, 17]);
+    const show = repeat(after, p, 0);
+    for (let t = 0; t <= show.length; t += 0.05) {
+      const { scenery } = momentAt(show, t);
+      expect(scenery.set).toEqual({ act: "finale", change: 1 });
+      expect(scenery.camera.move).toBe(1);
+    }
+  });
+
+  it("cuts between beams, fewer than three times in any second", () => {
+    const show = repeat(after, p, 0);
+    const cuts: number[] = [];
+    let before = "";
+    for (let t = 0; t <= show.length; t += 0.01) {
+      const { scenery, block } = momentAt(show, t);
+      const picture = scenery.quiet ? "" : String(block);
+      if (!scenery.quiet) expect(scenery.reach ?? 1).toBe(1);
+      if (picture !== before) cuts.push(t);
+      before = picture;
+    }
+    expect(cuts).toHaveLength(7);
+    for (const cut of cuts) expect(cuts.filter((c) => c >= cut && c < cut + 0.99).length).toBeLessThanOrEqual(3);
+    // A flash is a pair of opposite changes, so these are at most one and a half a second.
+  });
+
+  it("shows each block's real values", () => {
+    const show = repeat(after, p, 0);
+    for (const { end, scene } of show.beats.filter((b) => b.part === "again")) {
+      const { panel, scenery, head } = momentAt(show, end);
+      expect(panel.values).toEqual(averages(vectorOf(after.trace, scene, lead + 1), STRIP.lead));
+      expect(scenery.beams).toEqual(mostOf(attentionRow(after.trace, scene - 1, head!, lead + 1)));
+    }
   });
 });
 

@@ -1,23 +1,25 @@
-/** The 3D scene for one block and head, drawn from the same Trace as the 2D view. */
+/** The 3D stage. It draws one moment of the show, or one head being explored, from the same Trace as the 2D view. */
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { Theme } from "../theme";
 import { attentionRow, type Trace } from "../trace";
 import { parseHex, type Rgb } from "../view/format";
 import { HEAD_COLOURS } from "./colours";
-import { arcPoint, arcs, chooseBeams, layOut, MOST_CHARACTERS, ORBIT, SHOW, stand, TILE, type Arc, type Beam, type Layout, type Point } from "./layout";
+import { arcPoint, arcs, chooseBeams, layOut, MOST_CHARACTERS, ORBIT, ROW, stand, TILE, type Arc, type Beam, type Layout, type Point } from "./layout";
 import { buildBars, type Bars } from "./bars";
-import { buildSet, rig, type Act, type Dimensions } from "./set";
 import { beam, face, GLYPH_ROOM, KIND, pool } from "./shaders";
-import type { finaleBars } from "./show";
+import type { Prepared } from "./motion";
+import { buildLamps, lampX, type Lamps } from "./rig";
+import { dimensions, type Dimensions } from "./set";
 import { buildStrips, setStrips, type StripValues } from "./strips";
+import { Theatre, type SetChange } from "./theatre";
 
 const BEAM_POINTS = 64;
 const MOVE_MS = 280;
-const CURTAIN_MS = 2000;
 const MAX_ZOOM = 5;
 const PLINTH_DEPTH = 0.5;
-const HOME = { turn: 0, lift: 0.12, zoom: 1, panX: 0, panY: 0 };
+/** How far the viewer has moved from the seat the show gives them. */
+const HOME = { turn: 0, lift: 0, zoom: 1, panX: 0, panY: 0 };
 
 export interface Shown {
   block: number;
@@ -38,28 +40,42 @@ export interface Shown {
 export type Frame = "whole" | "cast" | "rows" | "lead";
 const CLOSE_UP = 7;
 
-/** What the show adds. Without it the stage is the plain explore view. */
+/** Where the audience sits, and what fills the picture. */
+export interface Seat {
+  turn: number;
+  lift: number;
+  frame: Frame;
+}
+
+/** Everything about one moment except who looks at whom. */
 export interface Scenery {
-  act: Act;
-  /** Where the seat is, and what fills the picture. `move` is how far the view has gone from `was` to `frame`. */
-  camera: { turn: number; lift: number; frame: Frame; was?: Frame; move?: number };
+  set: SetChange;
+  /** `move` is how far the view has gone from `was` to `at`. */
+  camera: { was?: Seat; at: Seat; move: number };
   strips: StripValues;
-  /** How far the curtain is open, how far each character has come on, and how far the beams have grown. */
+  /** How far the curtain is open, how far each character has come on, and how far the beams have grown. All 1 when left out. */
   curtain?: number;
   enter?: number[];
   reach?: number;
-  /** Each head's strongest weight from the lead, written on its lamp. */
+  /** How far the lamps are lowered, and how clearly their numbers show. */
+  lamps: number;
+  numbers: number;
+  /** Each head's strongest weight from the character looking, written on its lamp. */
   readings?: string[];
-  /** The characters whose beams are drawn. */
+  /** The characters whose beams are drawn. Left out, the strongest few are. */
   beams?: number[];
   /** Give those beams a hairline each, so the paths of faint ones can be seen. */
   hairlines?: boolean;
   /** Nobody is looking: no beams, and every lamp off. */
   quiet?: boolean;
-  /** `picked` is the bar whose character has left it. */
-  bars?: ReturnType<typeof finaleBars> & { chars: string[]; picked?: number };
-  /** The lead is on its way from the wings to its place, 0 to 1. */
+  /** The bars of this run or of the one before: how far their platform is up, and how far they have grown. */
+  bars?: { of: "now" | "before"; in: number; rise: number; dim: boolean };
+  /** Everyone but the last character is dimmed. */
+  dimmed?: boolean;
+  /** The last character is on its way from the wings to its place, 0 to 1. */
   walk?: number;
+  /** How far the others have moved over to make room for it. */
+  shift?: number;
 }
 
 export interface Events {
@@ -68,6 +84,8 @@ export interface Events {
   /** A character is chosen to do the looking. */
   onSelect(from: number): void;
   onHead(head: number): void;
+  /** The view turned, zoomed or changed size, so anything laid over the picture has to follow. */
+  onMove(): void;
   /** The graphics chip stopped responding. */
   onLost(): void;
 }
@@ -102,11 +120,14 @@ export class Stage {
   private chars: string[] = [];
   private layout!: Layout;
   private size!: Dimensions;
-  private set?: ReturnType<typeof buildSet>;
-  private lamps?: THREE.Object3D;
+  private theatre?: Theatre;
+  /** What the theatre and lamps were built for. They stay up while it is the same. */
+  private built = "";
+  private lamps?: Lamps;
   private tiles?: ReturnType<Stage["buildTiles"]>;
-  private scenery?: Scenery;
+  private scenery!: Scenery;
   private stands?: ReturnType<Stage["buildStands"]>;
+  private barsBefore?: Bars;
   bars?: Bars;
   private readonly beams: Ribbons;
   private readonly outline: Ribbons;
@@ -118,8 +139,9 @@ export class Stage {
   /** An arc for every character that may be looked at, drawn or not. */
   private arcs: Arc[] = [];
   private standing: Point[] = [];
+  /** Where everyone stood before the last character joined. */
+  private stood?: Point[];
   private move?: { from: Point[]; to: Point[]; start: number };
-  private curtain = { open: 1, start: 0 };
   private frame = 0;
   private slow = { last: 0, times: [] as number[], ratio: Math.min(devicePixelRatio, 2) };
   private readonly pointers = new Map<number, { x: number; y: number }>();
@@ -174,44 +196,45 @@ export class Stage {
     this.request();
   }
 
-  setTrace(trace: Trace, scenery?: Scenery): void {
-    if (trace === this.trace && scenery === this.scenery) return;
-    this.trace = trace;
-    this.scenery = scenery;
-    this.chars = Array.from(trace.text);
-    this.layout = layOut(this.chars, scenery && SHOW);
+  /** Put one run's characters on stage. `before` is the run the last of them has just joined. */
+  setCast(now: Prepared, before?: Prepared, picked?: number): void {
+    this.trace = now.trace;
+    this.chars = now.chars;
+    this.layout = layOut(now.rows);
     this.shown = undefined;
     this.move = undefined;
-    if (this.set) dispose(this.set.group);
-    if (this.tiles) dispose(this.tiles.group);
-    if (this.stands) dispose(this.stands.group);
-    if (this.bars) dispose(this.bars.group);
-    this.stands = this.bars = undefined;
-    this.set = buildSet(this.layout, this.theme, scenery?.act);
-    this.size = this.set.size;
-    this.tiles = this.buildTiles(this.chars, 1);
-    this.scene.add(this.set.group, this.tiles.group);
-    if (scenery) {
-      Object.assign(this.pose, HOME, { turn: scenery.camera.turn, lift: scenery.camera.lift });
-      this.curtain.open = scenery.curtain ?? 1;
-      this.stands = this.buildStands(scenery.strips);
-      this.scene.add(this.stands.group);
-      if (scenery.bars) {
-        this.bars = buildBars(scenery.bars, this.layout, this.size, this.theme);
-        this.bars.group.add(this.buildCrowd(scenery.bars.chars, this.bars.tops, scenery.bars.picked));
-        this.scene.add(this.bars.group);
-      }
+    this.stood = before && stand(layOut(before.rows), before.lead);
+    for (const part of [this.tiles, this.stands, this.bars, this.barsBefore]) if (part) dispose(part.group);
+    const wanted = `${now.rows.length} ${this.layout.width}`;
+    if (wanted !== this.built) {
+      if (this.theatre) dispose(this.theatre.group);
+      if (this.lamps) dispose(this.lamps.group);
+      this.built = wanted;
+      this.theatre = new Theatre(this.layout, this.theme);
+      this.size = this.theatre.size;
+      this.lamps = buildLamps(this.size, this.theme);
+      this.scene.add(this.theatre.group, this.lamps.group);
     }
-    this.lampsFor = "";
+    this.tiles = this.buildTiles(this.chars, 1);
+    this.stands = this.buildStands({ each: now.steps[0].each, top: now.steps[0].top });
+    const bars = ({ bars }: Prepared, without?: number) =>
+      buildBars(bars, this.layout, dimensions(this.layout, "finale"), this.theme, (tops) => this.buildCrowd(bars.chars, tops, without));
+    this.bars = bars(now);
+    this.barsBefore = before && bars(before, picked);
+    this.scene.add(this.tiles.group, this.stands.group, this.bars.group);
+    if (this.barsBefore) this.scene.add(this.barsBefore.group);
   }
 
-  /** Change what moves, without building anything again. */
-  update(changes: Omit<Partial<Scenery>, "act" | "bars">): void {
-    const scenery = Object.assign(this.scenery!, changes);
-    Object.assign(this.pose, { turn: scenery.camera.turn, lift: scenery.camera.lift });
-    this.curtain.open = scenery.curtain ?? 1;
+  /** Build every set now, so that nothing has to be built while the show runs. */
+  rehearse(): void {
+    this.theatre!.buildAll();
+  }
+
+  /** Draw one moment: the scenery, and who looks at whom. */
+  perform(scenery: Scenery, shown: Shown): void {
+    this.scenery = scenery;
     setStrips(this.stands!.strips, scenery.strips);
-    if (this.shown) this.show(this.shown);
+    this.show(shown);
   }
 
   show(next: Shown): void {
@@ -219,7 +242,7 @@ export class Stage {
     this.shown = { ...next };
     const { block, head, from, top, allBeams } = next;
     const weights = attentionRow(this.trace, block, head, from);
-    const { quiet = false, bars, beams, hairlines = false, walk } = this.scenery ?? {};
+    const { quiet = false, beams, hairlines = false, walk, dimmed, readings, bars, lamps } = this.scenery;
     this.drawn = quiet ? [] : chooseBeams(weights, from, allBeams || beams ? Infinity : undefined).beams;
     if (beams) this.drawn = this.drawn.filter((b) => beams.includes(b.to));
 
@@ -229,31 +252,27 @@ export class Stage {
       const start = this.standing.length === target.length && before ? [...this.standing.slice(0, -1), target.at(-1)!] : target;
       this.move = this.calm || !before ? undefined : { from: start, to: target, start: this.paused ? 0 : performance.now() };
       this.standing = this.move ? start : target;
-      if (walk !== undefined) {
-        const [x, y, z] = this.standing[from];
-        const wing = this.size.half + 1;
-        // Along the floor in small steps, then up onto the plinth.
-        const climb = Math.max(0, (walk - 0.75) / 0.25);
-        this.standing[from] = [wing + (x - wing) * walk, y * climb + 0.1 * Math.abs(Math.sin(walk * 5 * Math.PI)), z + 0.5 * (1 - climb)];
-      }
     }
 
     const colour = this.colours()[head];
     const high = screen(colour);
     for (const mesh of [this.beams, this.pool, this.tiles!.face]) (mesh.material as THREE.ShaderMaterial).uniforms.high.value.copy(high);
-    this.lightLamp(quiet ? -1 : head, next.oneColour);
+    this.lamps!.light(quiet ? -1 : head, this.colours(), readings);
+    this.lamps!.group.position.y = (1 - lamps) * 6;
+    this.lamps!.group.visible = lamps > 0;
+    for (const [name, group] of [["now", this.bars], ["before", this.barsBefore]] as const) group?.set(bars?.of === name ? bars : { in: 0, rise: 0, dim: false });
     // Someone walking on is followed by a plain spotlight.
     this.pool.visible = !quiet || walk !== undefined;
     if (quiet) this.pool.material.uniforms.high.value.copy(screen(parseHex(this.theme.tungsten)));
 
     const level = (weight: number) => Math.min(1, weight / top);
     // A character lights up when its beam arrives.
-    const reach = this.scenery?.reach ?? 1;
+    const reach = this.scenery.reach ?? 1;
     const onTile = (weight: number) => (quiet || reach < 1 ? 0 : level(weight));
     for (const mesh of [this.beams, this.hairlines]) mesh.material.uniforms.reach.value = reach;
     const info = this.tiles!.face.geometry.attributes.info as THREE.InstancedBufferAttribute;
     this.chars.forEach((char, i) => {
-      const kind = i === from ? KIND.selected : i > from || (bars && walk === undefined) ? KIND.later : KIND.plain;
+      const kind = i === from ? KIND.selected : i > from || dimmed ? KIND.later : KIND.plain;
       const pointed = next.outlined && i === next.to && i !== from;
       info.setXYZW(i, this.tiles!.unique.indexOf(char), i < from ? onTile(weights[i]) : 0, kind, pointed ? 1 : 0);
     });
@@ -286,9 +305,24 @@ export class Stage {
 
   orbit(turn: number, lift: number): void {
     const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
-    this.pose.turn = clamp(this.pose.turn + turn, -ORBIT.turn, ORBIT.turn);
-    this.pose.lift = clamp(this.pose.lift + lift, ORBIT.lowest, ORBIT.highest);
+    const seat = this.seat();
+    this.pose.turn = clamp(this.pose.turn + turn, -ORBIT.turn - seat.turn, ORBIT.turn - seat.turn);
+    this.pose.lift = clamp(this.pose.lift + lift, ORBIT.lowest - seat.lift, ORBIT.highest - seat.lift);
     this.request();
+  }
+
+  /** Where the show wants the viewer now. */
+  private seat(): { turn: number; lift: number } {
+    const { was, at, move } = this.scenery.camera;
+    const from = was ?? at;
+    return { turn: from.turn + (at.turn - from.turn) * move, lift: from.lift + (at.lift - from.lift) * move };
+  }
+
+  /** The seat, plus how far the viewer has moved from it. */
+  private view(): { turn: number; lift: number } {
+    const { turn, lift } = this.seat();
+    const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
+    return { turn: clamp(turn + this.pose.turn, -ORBIT.turn, ORBIT.turn), lift: clamp(lift + this.pose.lift, ORBIT.lowest, ORBIT.highest) };
   }
 
   /**
@@ -328,17 +362,18 @@ export class Stage {
   private aim(): void {
     const { camera, pose } = this;
     const { half, top, front } = this.size;
+    const { turn, lift } = this.view();
     camera.aspect = this.holder.clientWidth / Math.max(1, this.holder.clientHeight);
     // Far enough back for the acting area and a strip of curtain, whichever way is tighter.
     const tan = Math.tan((camera.fov * Math.PI) / 360);
-    const [low, high] = this.scenery ? [-0.75, top + 0.5] : [-0.9, top + 0.7];
+    const [low, high] = [-0.75, top + 0.5];
     const span = high - low;
-    const away = (Math.max((half + 1) / (tan * camera.aspect), span / 2 / tan) + front - 0.7) * (1 + 0.12 * Math.abs(pose.turn));
+    const away = (Math.max((half + 1) / (tan * camera.aspect), span / 2 / tan) + front - 0.7) * (1 + 0.12 * Math.abs(turn));
     const middle = low + span / 2;
     camera.position.set(
-      Math.sin(pose.turn) * Math.cos(pose.lift) * away,
-      middle + Math.sin(pose.lift) * away,
-      Math.cos(pose.turn) * Math.cos(pose.lift) * away,
+      Math.sin(turn) * Math.cos(lift) * away,
+      middle + Math.sin(lift) * away,
+      Math.cos(turn) * Math.cos(lift) * away,
     );
     camera.lookAt(0, middle, 0);
     camera.updateMatrixWorld();
@@ -347,22 +382,22 @@ export class Stage {
     const crop = new THREE.Matrix4().makeScale(zoom * pose.zoom, zoom * pose.zoom, 1).setPosition(x * pose.zoom + pose.panX, y * pose.zoom + pose.panY, 0);
     camera.projectionMatrix.premultiply(crop);
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-    this.hang();
+    const open = this.scenery.curtain ?? 1;
+    this.theatre!.place(this.scenery.set, open, turn, 2.4 * Math.max(0, lift - 0.12));
+    this.lamps!.frame(camera, open === 1 ? this.scenery.numbers : 0);
   }
 
   /** Zoom and shift that make the wanted part of the stage fill the picture, whatever its shape. */
   private framing(): { zoom: number; x: number; y: number } {
     const whole = { zoom: 1, x: 0, y: 0 };
-    if (!this.scenery) return whole;
-    const { frame, was = frame, move = 1 } = this.scenery.camera;
+    const { at, was = at, move } = this.scenery.camera;
     const fit = (what: Frame) => {
       if (what === "whole") return whole;
-      const { plinth } = this.layout;
       const first = what === "lead" ? this.chars.length - this.closeUp : 0;
       const corners: Point[] = [];
       this.standing.forEach(([x, y, z], i) => {
         if (i < first) return;
-        for (const a of what === "lead" ? [-0.52, 0.62] : [-0.5, 0.5]) for (const b of [-plinth - (what === "lead" ? 0.55 : 0.1), TILE.height]) corners.push([x + a * TILE.width, y + b, z + PLINTH_DEPTH / 2]);
+        for (const a of what === "lead" ? [-0.52, 0.62] : [-0.5, 0.5]) for (const b of [-ROW.plinth - (what === "lead" ? 0.55 : 0.1), TILE.height]) corners.push([x + a * TILE.width, y + b, z + PLINTH_DEPTH / 2]);
       });
       if (what === "cast") {
         const { rig: at, half } = this.size;
@@ -376,44 +411,10 @@ export class Stage {
       if (what === "lead") return { zoom, x: (-(left + right) / 2) * zoom, y: 0.95 - top * zoom };
       return { zoom, x: (-(left + right) / 2) * zoom, y: (-(bottom + top) / 2) * zoom };
     };
-    const [a, b] = [fit(was), fit(frame)];
+    const b = fit(at.frame);
+    const a = move === 1 ? b : fit(was.frame);
     const mix = (from: number, to: number) => from + (to - from) * move;
     return { zoom: mix(a.zoom, b.zoom), x: mix(a.x, b.x), y: mix(a.y, b.y) };
-  }
-
-  /** Seen from the side, the nearer curtain is drawn back with the wall beyond it, so neither hides a character. */
-  private hang(): void {
-    const { half } = this.size;
-    const { open } = this.curtain;
-    // From a high seat the top curtain would hang in front of the lamps, so it is drawn up.
-    if (this.scenery) this.set!.top.position.y = 2.4 * Math.max(0, this.pose.lift - HOME.lift);
-    this.set!.sides.forEach((curtain, i) => {
-      const side = i ? 1 : -1;
-      const aside = side * 9 * Math.max(0, Math.sin(this.pose.turn * side) - 0.15);
-      // Closed, the cloth is stretched from its outer edge to just past the middle.
-      const outer = half + 4.5;
-      const stretch = 1 + (1 - open) * ((outer + 0.3) / 4.5 - 1);
-      curtain.scale.x = stretch;
-      curtain.position.x = side * outer * (1 - stretch) + aside;
-      this.set!.flats[i].visible = this.pose.turn * side < 0.15;
-    });
-  }
-
-  // ---- Curtain ------------------------------------------------------------------------------
-
-  /** Close the curtain and open it over about two seconds. */
-  openCurtain(): void {
-    this.curtain = { open: 0, start: performance.now() };
-    this.request();
-  }
-
-  get opening(): boolean {
-    return !this.scenery && this.curtain.open < 1;
-  }
-
-  skipCurtain(): void {
-    this.curtain.open = 1;
-    this.request();
   }
 
   // ---- Drawing ------------------------------------------------------------------------------
@@ -425,10 +426,6 @@ export class Stage {
   private tick(now: number): void {
     this.frame = 0;
     if (!this.shown || !this.holder.clientWidth) return;
-    if (this.opening) {
-      const t = Math.min(1, Math.max(0, now - this.curtain.start) / CURTAIN_MS);
-      this.curtain.open = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
-    }
     if (this.move && !this.paused) {
       const t = Math.min(1, Math.max(0, now - this.move.start) / MOVE_MS);
       const eased = t * t * (3 - 2 * t);
@@ -439,7 +436,8 @@ export class Stage {
     }
     this.keepQuick(now);
     this.render();
-    if (this.opening || (this.move && !this.paused)) this.request();
+    this.events.onMove();
+    if (this.move && !this.paused) this.request();
   }
 
   /** Draw now. Also used by the tests, which read the pixels back straight afterwards. */
@@ -470,24 +468,34 @@ export class Stage {
     this.renderer.setPixelRatio(this.slow.ratio);
     this.renderer.setSize(width, height);
     // Draw at once: resizing clears the picture, and waiting would flash.
-    if (this.shown) this.render();
+    if (!this.shown) return;
+    this.render();
+    this.events.onMove();
   }
 
-  /** Where character `i` is now. Before the show starts everyone waits off to the right, in order. */
+  /** Where character `i` is now, on its way on or to its new place. */
   private spot(i: number): Point {
     const [x, y, z] = this.standing[i];
-    const left = 1 - (this.scenery?.enter?.[i] ?? 1);
-    return [x + left * (this.size.half * 2 + 2), y, z];
+    const { enter, walk, shift = 1 } = this.scenery;
+    if (walk !== undefined && i === this.chars.length - 1) {
+      // From the wings along the floor in small steps, then up onto the plinth.
+      const wing = this.size.half + 1;
+      const climb = Math.max(0, (walk - 0.75) / 0.25);
+      return [wing + (x - wing) * walk, y * climb + 0.1 * Math.abs(Math.sin(walk * 5 * Math.PI)), z + 0.5 * (1 - climb)];
+    }
+    if (shift < 1 && this.stood) return this.stood[i].map((from, k) => from + (this.standing[i][k] - from) * shift) as Point;
+    // Before the show starts everyone waits off to the right, in order.
+    return [x + (1 - (enter?.[i] ?? 1)) * (this.size.half * 2 + 2), y, z];
   }
 
   /** Still in the wings: past the side curtain, where the audience could see round its outer edge. */
   private offstage(x: number): boolean {
-    return !!this.scenery?.enter && x > this.size.half + 3.5;
+    return !!this.scenery.enter && x > this.size.half + 3.5;
   }
 
   /** The lead has arrived, so its own place can be marked. */
   private get placed(): boolean {
-    return (this.scenery?.enter?.at(-1) ?? 1) === 1;
+    return (this.scenery.enter?.at(-1) ?? 1) === 1;
   }
 
   /** Put tiles, beams and pool where everyone is standing now. */
@@ -495,15 +503,14 @@ export class Stage {
     const { standing } = this;
     const { from, to } = this.shown!;
     const { body, face: faces } = this.tiles!;
-    const { plinth } = this.layout;
     const matrix = new THREE.Matrix4();
     this.placeStands(matrix);
     standing.forEach((_, i) => {
       const isTile = i < this.chars.length;
       const [x, y, z] = isTile ? this.spot(i) : standing[i];
       // Someone walking rocks from foot to foot.
-      const { walk } = this.scenery ?? {};
-      const lean = walk !== undefined && i === from ? 0.13 * Math.cos(walk * 5 * Math.PI) : 0;
+      const { walk = 1 } = this.scenery;
+      const lean = walk < 1 && i === this.chars.length - 1 ? 0.13 * Math.cos(walk * 5 * Math.PI) : 0;
       const put = (mesh: THREE.InstancedMesh, forward: number) => mesh.setMatrixAt(i, matrix.makeRotationZ(lean).setPosition(x, y + TILE.height / 2, z + forward));
       if (isTile) put(body, 0);
       put(faces, isTile ? TILE.depth / 2 + 0.004 : 0);
@@ -514,30 +521,36 @@ export class Stage {
       }
     });
     body.instanceMatrix.needsUpdate = faces.instanceMatrix.needsUpdate = true;
-    const [x, y, z] = standing[from];
-    this.pool.position.set(x, (this.scenery?.walk === undefined ? y - plinth : 0) + 0.012, z + 0.1);
+    const [x, y, z] = this.spot(from);
+    this.pool.position.set(x, (this.walking ? 0 : y - ROW.plinth) + 0.012, z + 0.1);
 
     this.arcs = arcs(standing, from, this.layout);
     this.setArcs(this.beams, this.drawn.map((b) => this.arcs[b.to]));
     if (to <= from) this.setArcs(this.outline, [this.arcs[to]]);
-    if (this.scenery?.hairlines) this.setArcs(this.hairlines, this.drawn.map((b) => this.arcs[b.to]));
+    if (this.scenery.hairlines) this.setArcs(this.hairlines, this.drawn.map((b) => this.arcs[b.to]));
+  }
+
+  /** The last character is still on the floor. */
+  private get walking(): boolean {
+    return (this.scenery.walk ?? 1) < 1;
   }
 
   /** Plinths go with their characters, and one stays under the empty place. */
   private placeStands(matrix: THREE.Matrix4): void {
     if (!this.stands) return;
-    const { plinth } = this.layout;
     const { blocks, strips } = this.stands;
-    const { walk } = this.scenery!;
-    const lead = this.shown!.from;
+    const lead = this.chars.length - 1;
+    const joining = this.scenery.walk !== undefined;
     this.standing.forEach((_, i) => {
       const own = i < this.chars.length;
       const [x, y, z] = own ? this.spot(i) : this.standing[i];
-      // Someone still walking has no plinth yet, and no strip.
-      if ((walk !== undefined && i === lead) || (own ? this.offstage(x) : !this.placed)) matrix.makeScale(0, 0, 0);
-      else matrix.makeTranslation(x, y - plinth / 2, z);
+      const hidden = own ? this.offstage(x) : !this.placed;
+      if (hidden || (this.walking && i === lead)) matrix.makeScale(0, 0, 0);
+      else matrix.makeTranslation(x, y - ROW.plinth / 2, z);
       blocks.setMatrixAt(i, matrix);
-      if (i >= this.chars.length) return;
+      if (!own) return;
+      // Someone who has only just joined has no numbers yet.
+      if (joining && i === lead) matrix.makeScale(0, 0, 0);
       strips.setMatrixAt(i, matrix.multiply(new THREE.Matrix4().makeTranslation(0, 0, PLINTH_DEPTH / 2 + 0.004)));
     });
     blocks.instanceMatrix.needsUpdate = strips.instanceMatrix.needsUpdate = true;
@@ -565,44 +578,34 @@ export class Stage {
     return [key, back, new THREE.HemisphereLight("#8d8474", "#3a2a1a", 0.9)];
   }
 
-  private lampsFor = "";
-  private lightLamp(head: number, oneColour: boolean): void {
-    const wanted = `${head} ${oneColour} ${this.scenery?.readings}`;
-    if (wanted === this.lampsFor) return;
-    this.lampsFor = wanted;
-    if (this.lamps) dispose(this.lamps);
-    this.lamps = rig(this.size, this.theme, this.colours(), head, this.scenery?.readings);
-    // The bars take the lamps' place.
-    this.lamps.visible = !this.scenery?.bars;
-    this.scene.add(this.lamps);
-  }
-
   /** Everyone's plinth and strip. */
   private buildStands(values: StripValues) {
-    const { plinth } = this.layout;
     const blocks = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(TILE.width, plinth, PLINTH_DEPTH),
+      new THREE.BoxGeometry(TILE.width, ROW.plinth, PLINTH_DEPTH),
       new THREE.MeshLambertMaterial({ color: "#3d3225" }),
       values.each.length + 1,
     );
     blocks.frustumCulled = false;
-    const strips = buildStrips(new THREE.PlaneGeometry(TILE.width - 0.06, plinth - 0.06), values, this.theme);
+    const strips = buildStrips(new THREE.PlaneGeometry(TILE.width - 0.06, ROW.plinth - 0.06), values, this.theme);
     return { group: new THREE.Group().add(blocks, strips), blocks, strips };
   }
 
-  /** The ten likeliest characters, each standing on its bar. */
+  /** The ten likeliest characters, each standing on its bar. One who was picked has left. */
   private buildCrowd(chars: string[], tops: Point[], picked = -1): THREE.Object3D {
     const { group, body, face: faces, unique } = this.buildTiles(chars, 0);
     const matrix = new THREE.Matrix4();
     const info = faces.geometry.attributes.info as THREE.InstancedBufferAttribute;
-    tops.forEach(([x, y, z], i) => {
-      body.setMatrixAt(i, matrix.makeTranslation(x, y + TILE.height / 2, z));
-      faces.setMatrixAt(i, matrix.makeTranslation(x, y + TILE.height / 2, z + TILE.depth / 2 + 0.004));
-      info.setXYZW(i, unique.indexOf(chars[i]), 0, picked < 0 ? KIND.plain : KIND.later, 0);
-      if (i !== picked) return;
-      body.setMatrixAt(i, matrix.makeScale(0, 0, 0));
-      faces.setMatrixAt(i, matrix);
-    });
+    chars.forEach((char, i) => info.setXYZW(i, unique.indexOf(char), 0, picked < 0 ? KIND.plain : KIND.later, 0));
+    // They ride up on their bars.
+    group.userData.place = (y: (i: number) => number) => {
+      tops.forEach(([x, , z], i) => {
+        if (i === picked) matrix.makeScale(0, 0, 0);
+        else matrix.makeTranslation(x, y(i) + TILE.height / 2, z);
+        body.setMatrixAt(i, matrix);
+        faces.setMatrixAt(i, matrix.multiply(new THREE.Matrix4().makeTranslation(0, 0, TILE.depth / 2 + 0.004)));
+      });
+      body.instanceMatrix.needsUpdate = faces.instanceMatrix.needsUpdate = true;
+    };
     return group;
   }
 
@@ -743,21 +746,21 @@ export class Stage {
     });
   }
 
-  /** How many of the last characters the close-up shows. */
+  /** How many of the last characters the close-up shows. Fewer in a taller picture, so they fill it. */
   get closeUp(): number {
-    return Math.min(CLOSE_UP, this.layout.rows.at(-1)!);
+    return Math.min(CLOSE_UP, Math.floor(this.camera.aspect * 3), this.layout.rows.at(-1)!);
   }
 
   /** The floor just in front of a character, in CSS pixels, and how wide a character is there. */
   feetOf(i: number): { x: number; y: number; width: number } {
     const [x, y, z] = this.standing[i];
-    const at = (dx: number) => this.toPixels(this.project([x + dx, y - this.layout.plinth, z + PLINTH_DEPTH / 2]));
+    const at = (dx: number) => this.toPixels(this.project([x + dx, y - ROW.plinth, z + PLINTH_DEPTH / 2]));
     return { ...at(0), width: at(0.5).x - at(-0.5).x };
   }
 
   lampCentre(head: number): { x: number; y: number } {
-    const { half, rig: at } = this.size;
-    return this.toPixels(this.project([(head - 2.5) * ((half * 2 * 0.82) / 6), at.y - 0.62, at.z + 0.6]));
+    const { rig: at } = this.size;
+    return this.toPixels(this.project([lampX(this.size, head), at.y - 0.62, at.z + 0.6]));
   }
 
   private toPixels({ x, y }: { x: number; y: number }) {
@@ -813,7 +816,6 @@ export class Stage {
     });
 
     canvas.addEventListener("pointerdown", (e) => {
-      if (this.opening) this.skipCurtain();
       pointers.set(e.pointerId, local(e));
       if (pointers.size === 1) this.dragged = 0;
       canvas.setPointerCapture(e.pointerId);
@@ -823,7 +825,7 @@ export class Stage {
       const at = local(e);
       const last = pointers.get(e.pointerId);
       if (!last) {
-        if (e.pointerType !== "mouse" || this.opening) return;
+        if (e.pointerType !== "mouse") return;
         const found = this.under(at.x, at.y);
         canvas.style.cursor = found.head !== undefined || found.to !== undefined ? "pointer" : "grab";
         if (found.to !== undefined && (found.to !== this.shown.to || !this.shown.outlined)) this.events.onPoint(found.to);

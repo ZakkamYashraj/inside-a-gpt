@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Theme } from "../theme";
-import { TILE, type Layout, type Point } from "./layout";
+import { ROW, TILE, type Layout, type Point } from "./layout";
 import { box, canvasTexture, type Dimensions } from "./set";
 import { shortPercent, type finaleBars } from "./show";
 
@@ -14,6 +14,8 @@ const LABEL = { width: 1.8, height: 1.05 };
 
 export interface Bars {
   group: THREE.Group;
+  /** Bring the platform up from below, grow the bars, and dim them once they have done their job. */
+  set(state: { in: number; rise: number; dim: boolean }): void;
   /** Where each of the ten characters stands: the top of its bar. */
   tops: Point[];
   /** Each bar's height as drawn, and the height of the whole axis. "Everything else" is last. */
@@ -23,11 +25,17 @@ export interface Bars {
   boxes: [Point, Point][];
 }
 
-export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeof finaleBars> & { picked?: number }, layout: Layout, d: Dimensions, theme: Theme): Bars {
+/** `crowd` is the ten characters, standing on the full bars. It rides up on them. */
+export function buildBars({ best, rest, others, axis }: ReturnType<typeof finaleBars>, layout: Layout, d: Dimensions, theme: Theme, crowd: (tops: Point[]) => THREE.Object3D): Bars {
   const group = new THREE.Group();
+  const standing = new THREE.Group();
+  /** Values are written only once the bars have reached them. */
+  const written = new THREE.Group();
+  const shaded: THREE.MeshBasicMaterial[] = [];
+  group.add(standing, written);
   const back = layout.rows.length - 1;
   // They stand on their own platform, behind and above the last row.
-  const floor = back * layout.up + layout.plinth + TILE.height + 0.75;
+  const floor = back * ROW.up + ROW.plinth + TILE.height + 0.75;
   const z = d.back + 1.3;
   const all = [...best.map((b) => b.p), rest];
   // As tall as fits, with room for whoever stands on the tallest bar.
@@ -52,11 +60,10 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
   plain(mergeGeometries(marks.map(({ y }) => box(right - left, 0.03, 0.02, middle, y, z - 0.6))), "#4d463b");
 
   const front = (colour: string, list: number[]) => {
-    // Once someone has been picked, the bars have done their job.
-    const shade = new THREE.Color(colour).multiplyScalar(picked === undefined ? 1 : 0.16);
+    const shade = new THREE.Color(colour);
     const geometry = mergeGeometries(
       list.map((i) => {
-        const bar = box(i === best.length ? REST_WIDTH : WIDTH, heights[i], 0.9, x(i), floor + heights[i] / 2, z);
+        const bar = box(i === best.length ? REST_WIDTH : WIDTH, heights[i], 0.9, x(i), heights[i] / 2, z);
         const normal = bar.attributes.normal;
         const paint = new Float32Array(normal.count * 3);
         for (let k = 0; k < normal.count; k++) {
@@ -66,9 +73,11 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
         return bar.setAttribute("color", new THREE.BufferAttribute(paint, 3));
       }),
     );
-    group.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true })));
+    const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+    shaded.push(material);
+    standing.add(new THREE.Mesh(geometry, material));
   };
-  front(theme.tungsten, best.map((_, i) => i).filter((i) => i !== picked));
+  front(theme.tungsten, best.map((_, i) => i));
   front(REST, [best.length]);
 
   // Under each bar: its key, and its probability.
@@ -95,9 +104,9 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
     for (let k = 0; k < uv.count; k++) uv.setX(k, (i + uv.getX(k)) / all.length);
     return plane;
   });
-  group.add(new THREE.Mesh(mergeGeometries(planes), new THREE.MeshBasicMaterial({ map: labels, transparent: true })));
+  written.add(new THREE.Mesh(mergeGeometries(planes), new THREE.MeshBasicMaterial({ map: labels, transparent: true })));
 
-  const text = (words: string[], width: number, height: number, at: Point) => {
+  const text = (parent: THREE.Group, words: string[], width: number, height: number, at: Point) => {
     const map = canvasTexture(Math.round(width * 200), Math.round(height * 200), (c) => {
       c.textAlign = "center";
       c.textBaseline = "middle";
@@ -115,14 +124,27 @@ export function buildBars({ best, rest, others, axis, picked }: ReturnType<typeo
     });
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(width, height), new THREE.MeshBasicMaterial({ map, transparent: true }));
     plane.position.set(...at);
-    group.add(plane);
+    parent.add(plane);
   };
-  for (const { y, text: mark } of marks) text([mark], 1.3, 0.62, [left - 0.75, y, z - 0.5]);
-  text(["Everything else", `${others} others, not a choice`], 3.1, 1.2, [x(best.length), floor + heights[best.length] + 0.72, z + 0.2]);
+  for (const { y, text: mark } of marks) text(group, [mark], 1.3, 0.62, [left - 0.75, y, z - 0.5]);
+  text(written, ["Everything else", `${others} others, not a choice`], 3.1, 1.2, [x(best.length), floor + heights[best.length] + 0.72, z + 0.2]);
 
   const boxes = best.map((_, i): [Point, Point] => [
     [x(i) - step * 0.47, floor - 0.12 - LABEL.height, z + 0.57],
     [x(i) + step * 0.47, floor + heights[i] + TILE.height + 0.08, z + 0.45],
   ]);
-  return { group, tops: best.map((_, i): Point => [x(i), floor + heights[i], z + 0.2]), heights, full, boxes };
+  const tops = best.map((_, i): Point => [x(i), floor + heights[i], z + 0.2]);
+  const people = crowd(tops);
+  group.add(people);
+  standing.position.y = floor;
+  const set: Bars["set"] = ({ in: up, rise, dim }) => {
+    group.visible = up > 0;
+    group.position.y = -(1 - up) * (floor + full + TILE.height + 1);
+    // The bars start as thin plates, since nothing can be scaled to exactly zero.
+    standing.scale.y = Math.max(rise, 0.001);
+    people.userData.place((i: number) => floor + heights[i] * rise);
+    written.visible = rise === 1;
+    for (const material of shaded) material.color.setScalar(dim ? 0.16 : 1);
+  };
+  return { group, set, tops, heights, full, boxes };
 }

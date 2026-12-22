@@ -12,9 +12,11 @@ export interface PanelState {
   was?: number;
   /** While the scale is changing, the value it is changing to. */
   to?: number;
-  /** The block that changed the scale, and whether it is changing right now. */
+  /** The block that changed the scale, and whether it is that block's turn now. */
   changedIn?: number;
   changing?: boolean;
+  /** Changing at this moment. While playing, only this gets a tag, and a text here replaces the usual words. */
+  fresh?: boolean | string;
   /** The vector's real length on entry and after each block. Only the first `reached` + 1 have happened. */
   lengths: number[];
   reached: number;
@@ -26,8 +28,9 @@ export interface PanelState {
 const two = (v: number) => Number(v.toPrecision(2)).toString();
 const make = (tag: string, className: string, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
 
-export function drawPanel(root: HTMLElement, state: PanelState): void {
-  const { name, values, before, top, was, to = top, changedIn, changing, lengths, reached, halfway, grown = 0 } = state;
+/** `playing` leaves out everything technical, because it goes by too fast to read. */
+export function drawPanel(root: HTMLElement, state: PanelState, playing = false): void {
+  const { fresh, name, values, before, top, was, to = top, changedIn, changing, lengths, reached, halfway, grown = 0 } = state;
   if (!root.firstChild) {
     root.innerHTML = `<div class="who"><p class="name"></p><p class="scale"></p></div>
       <svg class="strip" role="img"></svg>
@@ -39,17 +42,17 @@ export function drawPanel(root: HTMLElement, state: PanelState): void {
     }));
   }
   const $ = <T extends Element>(selector: string) => root.querySelector<T>(selector)!;
-  $(".name").textContent = `${name}: 48 averages of 8 numbers`;
+  $(".name").textContent = playing ? name : `${name}: 48 averages of 8 numbers`;
   const scale = $<HTMLElement>(".scale");
-  scale.classList.toggle("changing", !!changing);
-  scale.textContent = top === undefined ? "" : changing ? `New scale: full bar ${two(was!)} → ${two(to!)}` : `Full bar = ${two(top)}${was === undefined ? "" : ` (was ${two(was)} before block ${changedIn})`}`;
+  scale.classList.toggle("changing", top !== undefined && !!(playing ? fresh : changing));
+  scale.textContent = top === undefined ? "" : playing ? (fresh ? (fresh === true ? "New scale" : fresh) : "") : changing ? `New scale: full bar ${two(was!)} → ${two(to!)}` : `Full bar = ${two(top)}${was === undefined ? "" : ` (was ${two(was)} before block ${changedIn})`}`;
   const svg = $<SVGSVGElement>(".strip");
   svg.setAttribute("aria-label", top === undefined ? "No numbers yet" : `${values.length} averages, largest bar ${two(top)}`);
   if (top === undefined) svg.replaceChildren();
   else drawStrip(svg, values, top, before);
 
   const tallest = Math.max(...lengths);
-  const now = halfway === undefined ? lengths[reached].toFixed(1) : `${lengths[reached].toFixed(1)} → ${halfway.toFixed(1)}${grown ? ` → ${lengths[reached + 1].toFixed(1)}` : ""}`;
+  const now = halfway === undefined ? lengths[reached].toFixed(1) : `${lengths[reached].toFixed(1)} → ${halfway.toFixed(1)}${grown === 1 ? ` → ${lengths[reached + 1].toFixed(1)}` : ""}`;
   $(".size").textContent = top === undefined ? "Overall size" : `Overall size: ${now}`;
   root.querySelectorAll<HTMLElement>("li").forEach((column, i) => {
     const next = i === reached + 1 && halfway !== undefined;

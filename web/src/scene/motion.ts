@@ -1,34 +1,97 @@
 /** The show as a function of the Trace and the time alone, so pausing, stepping and jumping can never disagree. */
-import type { Trace } from "../trace";
-import { attentionRow } from "../trace";
-import type { PanelState } from "../view/panel";
-import { actCaption, averages, CAPTIONS, chooseHead, FAINT, halfwayOf, headNote, leadOf, lengthOf, mostOf, STRIP, stripTop, vectorOf } from "./show";
-import { splitRows } from "./layout";
-import type { Scenery } from "./stage";
+import { attentionMatrix, attentionRow, type Trace } from "../trace";
+import { describeCharacter, thing } from "../view/character";
 import { formatWeight } from "../view/format";
+import type { PanelState } from "../view/panel";
+import { describeHead } from "../view/pattern";
+import { extendRows, splitRows } from "./layout";
+import type { Act } from "./set";
+import { actCaption, averages, CAPTIONS, chooseHead, FAINT, finaleBars, halfwayOf, headNote, leadOf, lengthOf, mostOf, shortPercent, STRIP, stripTop, vectorOf } from "./show";
+import type { Scenery, Seat } from "./stage";
 
-/** So far: the start and block 1. A step goes to the end of a beat. */
-export const BEATS = [
-  { name: "Entrance", end: 1.8 },
-  { name: "Strips", end: 3.2 },
-  { name: "Beam", end: 4.6 },
-  { name: "All six heads add their results", end: 5.2 },
-  { name: "Each character updates", end: 6.6 },
+/** The longest text the model can read. */
+export const MOST_READ = 256;
+
+// ---- What a show is made of ------------------------------------------------------------------
+
+type Part = "entrance" | "strips" | "block" | "heads" | "update" | "bars" | "walk" | "strip" | "again";
+
+/** One step of the show. Pressing Step goes to its end. */
+export interface Beat {
+  name: string;
+  part: Part;
+  /** 0 is the start, 1 to 6 are the blocks, 7 is the bars. */
+  scene: number;
+  start: number;
+  end: number;
+}
+
+export interface Program {
+  /** The whole flight, the 5 second repeat after a pick, or the quick one inside a word. */
+  kind: "flight" | "repeat" | "quick";
+  now: Prepared;
+  before?: Prepared;
+  /** Which of the ten was picked, and whether the page picked it. */
+  picked?: number;
+  auto: boolean;
+  beats: Beat[];
+  length: number;
+}
+
+/** Block 1 is slower, because it teaches the pattern. */
+const BLOCKS = [[1.4, 0.6, 2.2], ...Array.from({ length: 4 }, () => [1.6, 0.4, 1]), [1.3, 0.3, 0.8]];
+/** How long the set takes to change before a block. */
+const CHANGE = [0.4, 0.5, 0.5, 0.5, 0.5, 0.4];
+
+const SEATS: Seat[] = [
+  { turn: 0, lift: 0.12, frame: "whole" },
+  { turn: 0, lift: 0.3, frame: "whole" },
+  { turn: -0.25, lift: 0.07, frame: "cast" },
+  { turn: 0, lift: 0.16, frame: "cast" },
+  { turn: 0.27, lift: 0.12, frame: "cast" },
+  { turn: 0, lift: 0.1, frame: "cast" },
 ];
-export const LENGTH = BEATS.at(-1)!.end;
+const FRONT = SEATS[0];
 
-const share = (t: number, from: number, to: number) => Math.min(1, Math.max(0, (t - from) / (to - from)));
-const ease = (t: number, from: number, to: number) => {
-  const u = share(t, from, to);
-  return u * u * (3 - 2 * u);
-};
-/** Quick to start, gentle to stop. */
-const settle = (t: number, from: number, to: number) => 1 - (1 - share(t, from, to)) ** 3;
-const mix = (a: number[], b: number[], t: number) => (t === 0 ? a : t === 1 ? b : a.map((v, i) => v + (b[i] - v) * t));
-const spoken = (char: string) => (char === " " ? "a space" : char === "\n" ? "a line break" : `“${char}”`);
+function compose(parts: [Part, number, number, string][]): { beats: Beat[]; length: number } {
+  let end = 0;
+  const beats = parts.map(([part, scene, seconds, name]) => {
+    const start = end;
+    end = Math.round((end + seconds) * 1000) / 1000;
+    return { part, scene, name, start, end };
+  });
+  return { beats, length: end };
+}
 
-/** Everything the show draws from one Trace, worked out once. */
-export function prepare(trace: Trace) {
+export function flight(now: Prepared): Program {
+  const blocks = BLOCKS.flatMap(([look, heads, update], b): [Part, number, number, string][] => [
+    ["block", b + 1, look, `Block ${b + 1}, where it looks`],
+    ["heads", b + 1, heads, `Block ${b + 1}, results added`],
+    ["update", b + 1, update, `Block ${b + 1}, each on its own`],
+  ]);
+  return { kind: "flight", now, auto: false, ...compose([["entrance", 0, 1.8, "Entrance"], ["strips", 0, 1.4, "Numbers"], ...blocks, ["bars", 7, 3, "The bars"]]) };
+}
+
+/** After a pick. The set stays still, and beams are cut, never faded: 2.5 changes a second. */
+export function repeat(now: Prepared, before: Prepared, picked: number, auto = false, quick = false): Program {
+  const again = Array.from({ length: 6 }, (_, b): [Part, number, number, string] => ["again", b + 1, 0.4, `Block ${b + 1} again`]);
+  const parts: [Part, number, number, string][] = quick
+    ? [["walk", 7, 0.6, "Walking on"], ["bars", 7, 0.9, "The bars"]]
+    : [["walk", 7, 0.8, "Walking on"], ["strip", 0, 0.4, "Numbers"], ...again, ["bars", 7, 1.4, "The bars"]];
+  return { kind: quick ? "quick" : "repeat", now, before, picked, auto, ...compose(parts) };
+}
+
+/** The end of the step that says most about a scene. */
+export function sceneTime({ beats }: Program, scene: number): number {
+  const own = beats.filter((b) => b.scene === scene);
+  return (own.find((b) => b.part === "block") ?? own.at(-1) ?? beats.at(-1)!).end;
+}
+
+/**
+ * Everything the show draws from one Trace, worked out once. `vocabulary` is the model's characters,
+ * by id. `rows` keeps the line breaks of the run before.
+ */
+export function prepare(trace: Trace, vocabulary: string[], rows = splitRows(Array.from(trace.text))) {
   const lead = leadOf(trace);
   const chars = Array.from(trace.text);
   const steps = Array.from({ length: trace.outputs.residuals.shape[0] }, (_, step) => {
@@ -36,14 +99,20 @@ export function prepare(trace: Trace) {
     const fine = averages(vectorOf(trace, step, lead), STRIP.lead);
     return { each, top: stripTop(each), fine, fineTop: stripTop([fine]), length: lengthOf(vectorOf(trace, step, lead)) };
   });
+  const said: string[] = [];
   const blocks = steps.slice(1).map((_, block) => {
     const { head, strongest } = chooseHead(trace, block);
     const weights = attentionRow(trace, block, head, lead);
     const halfway = trace.ids.map((_, i) => halfwayOf(trace, block, i));
+    const first = actCaption(weights);
+    const caption = said.includes(first) ? actCaption(weights, true) : first;
+    said.push(first);
     return {
       head,
-      caption: actCaption(weights),
+      caption,
       note: headNote(head, weights),
+      character: describeCharacter(weights, lead, chars),
+      habit: describeHead(attentionMatrix(trace, block, head), chars),
       readings: strongest.map(formatWeight),
       beams: mostOf(weights),
       hairlines: strongest[head] < FAINT,
@@ -53,103 +122,324 @@ export function prepare(trace: Trace) {
       length: lengthOf(halfway[lead]),
     };
   });
-  return { trace, chars, lead, name: `The last character, ${spoken(chars[lead])}`, rows: splitRows(chars), steps, blocks };
+  const bars = finaleBars(trace);
+  return { trace, vocabulary, chars, lead, rows, steps, blocks, bars: { ...bars, chars: bars.best.map(({ id }) => vocabulary[id]) } };
 }
 export type Prepared = ReturnType<typeof prepare>;
 
-/** The front panel while block `step` + 1 has not changed anything yet. */
-export function panelAt({ steps, name }: Prepared, step: number): PanelState {
-  return {
-    name,
+/** The same show with one more character. Nobody changes rows. */
+export const joined = (trace: Trace, before: Prepared): Prepared => prepare(trace, before.vocabulary, extendRows(before.rows));
+
+// ---- One moment --------------------------------------------------------------------------------
+
+export interface Words {
+  caption: string;
+  /** Below the stage: what has appeared so far, and nothing else. */
+  sentence: string;
+  habit?: string;
+}
+
+export interface Moment {
+  beat: Beat;
+  /** The block being shown, and whether its beams have arrived, so there is something to point at. */
+  block?: number;
+  looking: boolean;
+  /** The head whose beam has started. No head is marked before that. */
+  head?: number;
+  words: Words;
+  /** While playing, when it goes by too fast to read the rest. */
+  brief?: Words;
+  /** Technical notes, shown when paused. */
+  notes: string[];
+  scenery: Scenery;
+  panel: PanelState;
+  /** Under each front-row character, now that the view is close: its size before, then after as well. */
+  sizes?: "before" | "both";
+  /** The bars have reached their values, so one can be picked. */
+  ready: boolean;
+}
+
+const share = (t: number, from: number, to: number) => Math.min(1, Math.max(0, (t - from) / (to - from)));
+const ease = (t: number, from: number, to: number) => {
+  const u = share(t, from, to);
+  return u * u * (3 - 2 * u);
+};
+/** Quick to start, gentle to stop. */
+const settle = (t: number, from: number, to: number) => 1 - (1 - share(t, from, to)) ** 3;
+const mix = (a: number[], b: number[], t: number) => (t === 0 ? a : t === 1 ? b : a.map((v, i) => v + (b[i] - v) * t));
+const small = (v: number) => Number(v.toPrecision(2));
+const spoken = (char: string) => (char === " " ? "a space" : char === "\n" ? "a line break" : `“${char}”`);
+const capital = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/** Each row comes on from the right in reading order. Later characters lag, so nobody overtakes. */
+function entering(rows: number[], t: number): number[] {
+  return rows.flatMap((count, row) =>
+    Array.from({ length: count }, (_, i) => {
+      const start = 0.15 + (0.25 * row) / Math.max(1, rows.length - 1) + 0.018 * i;
+      return settle(t, start, start + 0.95);
+    }),
+  );
+}
+
+/** `fixed` is for reduced motion: one seat for the whole show. */
+export function momentAt(program: Program, time: number, fixed = false): Moment {
+  const { now, before, beats, auto, picked } = program;
+  const { steps, blocks, chars, lead, bars } = now;
+  const t = Math.min(program.length, Math.max(0, time));
+  const beat = beats.find(({ end }) => t <= end + 1e-9)!;
+  const u = t - beat.start;
+  const long = beat.end - beat.start;
+  const b = beat.scene - 1;
+  const first = program.kind === "flight";
+  const me = `this ${thing(chars[lead])}`;
+  const it = spoken(chars[lead]);
+
+  const panel = (step: number): PanelState => ({
+    name: `The last character, ${it}`,
     values: steps[step].fine,
     top: steps[step].fineTop,
     was: step ? steps[step - 1].fineTop : undefined,
     changedIn: step || undefined,
     lengths: steps.map((s) => s.length),
     reached: step,
-  };
-}
-
-export interface Moment {
-  beat: number;
-  act: string;
-  caption: string;
-  notes: string[];
-  scenery: Omit<Scenery, "act" | "bars">;
-  panel: PanelState;
-  /** Write each front-row character's own size before and after, now that the view is close. */
-  sizes: boolean;
-}
-
-const FRONT = { turn: 0, lift: 0.12 };
-
-export function momentAt(p: Prepared, t: number): Moment {
-  const { steps, blocks, chars, rows } = p;
-  const [entry, after] = steps;
-  const block = blocks[0];
-  const beat = BEATS.findIndex(({ end }) => t <= end + 1e-9);
-  const updating = t > BEATS[3].end;
-
-  // Each row comes on from the right in reading order. Later characters lag, so nobody overtakes.
-  const enter: number[] = [];
-  rows.forEach((count, row) => {
-    for (let i = 0; i < count; i++) {
-      const start = 0.15 + (0.25 * row) / Math.max(1, rows.length - 1) + 0.018 * i;
-      enter.push(settle(t, start, start + 0.95));
-    }
   });
+  const home: Act = "finale";
+  const scenery = (changes: Partial<Scenery> = {}): Scenery => ({
+    set: { act: first ? 1 : home, change: 1 },
+    camera: { at: FRONT, move: 1 },
+    strips: { each: steps[0].each, top: steps[0].top },
+    lamps: 1,
+    numbers: 1,
+    quiet: true,
+    ...changes,
+    ...(fixed && { camera: { at: FRONT, move: 1 } }),
+  });
+  const base = { beat, looking: false, notes: [] as string[], ready: false };
 
-  // The numbers: rise from nothing, wait for the beam, then heads' results, then each one's own update.
-  const risen = ease(t, 2.1, 2.7);
-  const added = ease(t, 4.9, 5.2);
-  const updated = ease(t, 5.55, 6.2);
-  const rescaled = ease(t, 4.6, 4.9);
-  const scale = (a: number, b: number) => a * (b / a) ** rescaled;
-  const values = (from: number[], half: number[], to: number[]) => mix(mix(from, half, added), to, updated).map((v) => (risen === 1 ? v : v * risen));
-  const top = scale(entry.top, after.top);
+  switch (beat.part) {
+    case "entrance": {
+      const open = ease(u, 0, 0.9);
+      return {
+        ...base,
+        words: {
+          caption: CAPTIONS.entrance,
+          sentence: u < long ? "The characters walk on in reading order." : `${chars.length} character${chars.length > 1 ? "s" : ""}, in reading order.`,
+        },
+        notes: ["A tile’s place on the stage is layout, not data."],
+        scenery: scenery({ curtain: open, numbers: open === 1 ? share(u, 0.9, 1.1) : 0, enter: entering(now.rows, u), strips: { each: steps[0].each.map((v) => v.map(() => 0)), top: steps[0].top } }),
+        panel: { ...panel(0), top: undefined },
+      };
+    }
 
-  const camera =
-    t <= 3.2
-      ? { ...FRONT, was: "whole" as const, frame: "rows" as const, move: ease(t, 1.8, 2.3) }
-      : t <= 5.2
-        ? { ...FRONT, was: "rows" as const, frame: "whole" as const, move: ease(t, 3.2, 3.6) }
-        : { ...FRONT, was: "whole" as const, frame: "lead" as const, move: ease(t, 5.2, 5.6) };
+    case "strips":
+    case "strip": {
+      // In a repeat the bars leave first, then the new character's numbers rise.
+      const [from, to] = first ? [0.3, 0.9] : [0.15, 0.4];
+      const risen = ease(u, from, to);
+      const { each, top, fine, fineTop } = steps[0];
+      const raise = (v: number[]) => (risen === 1 ? v : v.map((x) => x * risen));
+      return {
+        ...base,
+        words: {
+          caption: first ? CAPTIONS.strips : CAPTIONS.strip,
+          sentence: first
+            ? risen < 1 ? "Each character is getting its own list of numbers." : "Each character now carries 384 numbers."
+            : `${capital(it)} ${risen < 1 ? "is getting" : "has"} its own list of 384 numbers.`,
+        },
+        notes: [`Under each character: its 384 numbers as ${STRIP.each} averages. Full bar = ${small(top)}.`],
+        scenery: scenery({
+          strips: { each: each.map(raise), top },
+          ...(first
+            ? { camera: { was: FRONT, at: { ...FRONT, frame: "rows" }, move: ease(u, 0, 0.5) } }
+            : { lamps: ease(u, 0.1, 0.4), numbers: 0, bars: { of: "before", in: 1 - ease(u, 0, 0.3), rise: 1, dim: true } }),
+        }),
+        panel: { ...panel(0), values: raise(fine), top: risen ? fineTop : undefined, fresh: !first },
+      };
+    }
 
-  const small = (v: number) => Number(v.toPrecision(2));
-  return {
-    beat,
-    act: t <= 3.2 ? "Start" : "Block 1 of 6",
-    caption: t <= 1.8 ? CAPTIONS.entrance : t <= 3.2 ? CAPTIONS.strips : updating ? CAPTIONS.update : block.caption,
-    notes:
-      t <= 1.8
-        ? [`${chars.length} characters, in reading order.`]
-        : t <= 3.2
-          ? [`Under each character: its 384 numbers as ${STRIP.each} averages. Full bar = ${small(entry.top)}.`]
-          : updating
-            ? ["Wide dim bars: before. Bright bars: after. Below them: each character’s own overall size.", `Small strips: full bar = ${small(after.top)}.`]
-            : t > 4.9
-              ? [`All six heads add their results. Small strips: full bar ${small(entry.top)} → ${small(after.top)}.`]
-              : [block.note],
-    scenery: {
-      camera,
-      curtain: ease(t, 0, 0.9),
-      enter,
-      reach: settle(t, 3.6, 4.2),
-      quiet: t < 3.45 || updating,
-      readings: t > 3.2 ? block.readings : undefined,
-      beams: block.beams,
-      hairlines: block.hairlines && !updating,
-      strips: { each: entry.each.map((v, i) => values(v, block.each[i], after.each[i])), top, before: updating ? block.each : undefined },
-    },
-    panel: {
-      ...panelAt(p, 0),
-      values: values(entry.fine, block.fine, after.fine),
-      before: updating ? block.fine : undefined,
-      top: t < 2.1 ? undefined : scale(entry.fineTop, after.fineTop),
-      ...(t > 4.6 && { was: entry.fineTop, to: after.fineTop, changedIn: 1, changing: true }),
-      halfway: t > 4.9 ? block.length : undefined,
-      grown: updated,
-    },
-    sizes: t >= 5.6,
-  };
+    case "block":
+    case "heads":
+    case "update": {
+      const { head, readings, beams, hairlines, ...block } = blocks[b];
+      const [entry, after] = [steps[b], steps[b + 1]];
+      const seat = SEATS[b];
+      const closeUp = b === 0 && !fixed;
+      const lamps = { readings, beams };
+      const marks = [`Small strips: full bar = ${small(entry.top)}.`];
+
+      if (beat.part === "block") {
+        const change = CHANGE[b];
+        const came: Seat = b === 0 ? { ...FRONT, frame: "rows" } : b === 1 ? { ...FRONT, frame: "lead" } : SEATS[b - 1];
+        const moved = ease(u, 0, change);
+        const started = u >= change;
+        const reach = settle(u, change, change + (b === 0 ? 0.6 : b === 5 ? 0.4 : 0.5));
+        const arrived = reach === 1;
+        return {
+          ...base,
+          block: b,
+          looking: arrived,
+          head: started ? head : undefined,
+          words: {
+            caption: started ? block.caption : "",
+            sentence: arrived ? block.character : started ? `${capital(me)} starts looking.` : b ? `Block ${b + 1} begins with the numbers block ${b} left.` : "Block 1 begins.",
+            habit: arrived ? block.habit : undefined,
+          },
+          notes: arrived ? [block.note, ...(hairlines ? ["Thin lines trace the beams. Only the glow shows weight."] : marks)] : marks,
+          scenery: scenery({
+            set: { act: (b + 1) as Act, was: (b || 1) as Act, change: b ? moved : 1 },
+            camera: { was: came, at: seat, move: moved },
+            strips: { each: entry.each, top: entry.top },
+            numbers: b ? share(u, change, change + 0.1) : 1,
+            quiet: !started,
+            reach,
+            beams,
+            readings: started ? readings : undefined,
+            hairlines,
+          }),
+          panel: panel(b),
+        };
+      }
+
+      const scale = (from: number, to: number, share: number) => (share === 1 ? to : from * (to / from) ** share);
+      if (beat.part === "heads") {
+        // First the scale changes, then the numbers do.
+        const rescaled = ease(u, 0, long / 2);
+        const added = ease(u, long / 2, long);
+        return {
+          ...base,
+          block: b,
+          looking: true,
+          head,
+          words: {
+            caption: block.caption,
+            sentence: added < 1 ? block.character : "Every character has added what it looked at to its own numbers.",
+            habit: added < 1 ? block.habit : undefined,
+          },
+          notes: [`All six heads add their results. Small strips: full bar ${small(entry.top)} → ${small(after.top)}.`],
+          scenery: scenery({
+            set: { act: (b + 1) as Act, change: 1 },
+            camera: { at: seat, move: 1 },
+            strips: { each: entry.each.map((v, i) => mix(v, block.each[i], added)), top: scale(entry.top, after.top, rescaled) },
+            quiet: false,
+            ...lamps,
+            hairlines,
+          }),
+          panel: {
+            ...panel(b),
+            values: mix(entry.fine, block.fine, added),
+            top: scale(entry.fineTop, after.fineTop, rescaled),
+            was: entry.fineTop,
+            to: after.fineTop,
+            changing: true,
+            fresh: true,
+            halfway: added === 1 ? block.length : undefined,
+          },
+        };
+      }
+
+      const [from, to] = b === 0 ? [0.35, 1] : b === 5 ? [0.05, 0.45] : [0.1, 0.6];
+      const updated = ease(u, from, to);
+      const near = closeUp && u >= 0.4;
+      return {
+        ...base,
+        block: b,
+        words: {
+          caption: b ? CAPTIONS.updateAgain : CAPTIONS.update,
+          sentence:
+            updated < 1
+              ? "Each character is working on its own numbers."
+              : `In block ${b + 1}, ${me}’s overall size went from ${entry.length.toFixed(1)} to ${after.length.toFixed(1)}.`,
+        },
+        notes: [`Wide dim bars: before. Bright bars: after.${near ? " Below them: each character’s own overall size." : ""}`, `Small strips: full bar = ${small(after.top)}.`],
+        scenery: scenery({
+          set: { act: (b + 1) as Act, change: 1 },
+          camera: closeUp ? { was: seat, at: { ...seat, frame: "lead" }, move: ease(u, 0, 0.4) } : { at: seat, move: 1 },
+          strips: { each: block.each.map((v, i) => mix(v, after.each[i], updated)), top: after.top, before: block.each },
+          readings,
+        }),
+        panel: {
+          ...panel(b),
+          values: mix(block.fine, after.fine, updated),
+          before: block.fine,
+          top: after.fineTop,
+          was: entry.fineTop,
+          to: after.fineTop,
+          changing: true,
+          fresh: u < 0.4,
+          halfway: block.length,
+          grown: updated,
+        },
+        sizes: near ? (updated === 1 ? "both" : "before") : undefined,
+      };
+    }
+
+    case "walk": {
+      const quick = program.kind === "quick";
+      const { best } = before!.bars;
+      const arrived = u >= long;
+      return {
+        ...base,
+        words: {
+          caption: auto ? CAPTIONS.autoPick : CAPTIONS.pick,
+          sentence: arrived ? `${capital(it)} is now the last of ${chars.length} characters.` : `${capital(it)} walks on. It had a ${shortPercent(best[picked!].p)} chance.`,
+        },
+        notes: ["Dim bars: the run before this pick.", "The strips are from that run too."],
+        scenery: scenery({
+          strips: { each: steps[6].each, top: before!.steps[6].top },
+          lamps: 0,
+          numbers: 0,
+          bars: { of: "before", in: quick ? 1 - ease(u, 0.3, 0.6) : 1, rise: 1, dim: true },
+          walk: ease(u, 0, long) * 0.35 + share(u, 0, long) * 0.65,
+          shift: ease(u, 0, 0.35),
+        }),
+        panel: { ...panel(0), top: undefined },
+      };
+    }
+
+    case "again": {
+      const { head, readings, beams, hairlines, ...block } = blocks[b];
+      const after = steps[b + 1];
+      return {
+        ...base,
+        block: b,
+        looking: true,
+        head,
+        words: { caption: block.caption, sentence: block.character, habit: block.habit },
+        brief: { caption: CAPTIONS.again, sentence: "Earlier characters cannot look ahead, so their numbers stay the same." },
+        notes: [block.note, `Strips: after this block. Small strips: full bar = ${small(after.top)}.`],
+        scenery: scenery({ strips: { each: after.each, top: after.top }, quiet: false, readings, beams, hairlines }),
+        // One steady tag: six of them, coming and going, would flicker.
+        panel: { ...panel(b + 1), fresh: "New scale each block" },
+      };
+    }
+
+    case "bars": {
+      const [change, from, to] = first ? [0.5, 0.7, 1.5] : program.kind === "repeat" ? [0.3, 0.3, 0.8] : [0.2, 0.2, 0.55];
+      const rise = ease(u, from, to);
+      const ready = rise === 1;
+      const full = chars.length >= MOST_READ;
+      const best = bars.best[0];
+      return {
+        ...base,
+        words: {
+          caption: !ready || auto ? CAPTIONS.bars : full ? CAPTIONS.full : CAPTIONS.finale,
+          sentence: ready
+            ? `${capital(spoken(bars.chars[0]))} is the most likely next character, at ${shortPercent(best.p)}.`
+            : "The last character’s numbers become a chance for every possible next character.",
+          habit: full && ready ? `The model reads at most ${MOST_READ} characters, so nothing more can be picked.` : undefined,
+        },
+        notes: [ready ? "Bar height is the chance the model gives each character." : "The bars grow to their values.", ...(program.kind === "quick" ? ["All six blocks ran for this character too."] : [])],
+        scenery: scenery({
+          ...(first && { set: { was: 6, act: home, change: ease(u, 0, change) }, camera: { was: SEATS[5], at: FRONT, move: ease(u, 0, change) } }),
+          strips: { each: steps[6].each, top: steps[6].top },
+          lamps: program.kind === "quick" ? 0 : 1 - ease(u, 0, change),
+          numbers: 0,
+          bars: { of: "now", in: ease(u, change / 5, change + 0.1), rise, dim: false },
+          dimmed: rise > 0,
+        }),
+        panel: panel(6),
+        ready,
+      };
+    }
+  }
 }

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BACKDROP, HEAD_COLOURS, LIGHTNESS, tooFaint } from "../src/scene/colours";
-import { arcPoint, arcs, chooseBeams, layOut, splitRows, stand, STEP_OUT, TILE } from "../src/scene/layout";
+import { arcPoint, arcs, chooseBeams, extendRows, layOut, splitRows, stand, STEP_OUT, TILE } from "../src/scene/layout";
 import { describeCharacter } from "../src/view/character";
 
 const header = JSON.parse(readFileSync("public/saved/trace.json", "utf8"));
@@ -66,8 +66,13 @@ describe("the layout", () => {
     }
   });
 
+  it("keeps every line break when a character joins, up to a full row", () => {
+    expect(extendRows([17, 16])).toEqual([17, 17]);
+    expect(extendRows([17, 24])).toEqual([17, 24, 1]);
+  });
+
   it("stands the selected character clear of its own place and both neighbours", () => {
-    const layout = layOut(chars);
+    const layout = layOut(splitRows(chars));
     for (let from = 0; from < T; from++) {
       const points = stand(layout, from);
       points.forEach((p, i) => {
@@ -78,7 +83,7 @@ describe("the layout", () => {
   });
 
   it("carries every beam over the tiles between its ends", () => {
-    const layout = layOut(chars);
+    const layout = layOut(splitRows(chars));
     for (let from = 0; from < T; from++) {
       const points = stand(layout, from);
       arcs(points, from, layout).forEach((arc, to) => {

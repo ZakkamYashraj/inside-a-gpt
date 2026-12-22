@@ -4,7 +4,8 @@ import { formatWeight } from "./format";
 /** "Mostly" means more than half of this character's attention. */
 const MOSTLY = 0.5;
 
-const thing = (char: string) => (char === " " ? "space" : char === "\n" ? "line break" : `“${char}”`);
+/** A character as a noun: a space, a line break, or the letter in quotes. */
+export const thing = (char: string) => (char === " " ? "space" : char === "\n" ? "line break" : `“${char}”`);
 
 function place(row: number, col: number, chars: string[]): string {
   if (col === row) return "itself";

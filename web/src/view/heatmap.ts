@@ -29,11 +29,14 @@ export class Heatmap {
   private margin = 18;
   private side = 0;
   private frame = 0;
+  /** Scrolling under a moving pointer would be confusing. */
+  private hovering = false;
 
   constructor(
     private readonly scroller: HTMLElement,
     private readonly theme: Theme,
-    private readonly onSelect: (cell: Cell) => void,
+    /** `clicked` is false when the pointer only passes over. */
+    private readonly onSelect: (cell: Cell, clicked: boolean) => void,
   ) {
     this.spacer = document.createElement("div");
     this.canvas = document.createElement("canvas");
@@ -43,8 +46,8 @@ export class Heatmap {
 
     scroller.addEventListener("scroll", () => this.schedule());
     new ResizeObserver(() => this.layout()).observe(scroller.parentElement!);
-    this.canvas.addEventListener("pointermove", (e) => e.pointerType === "mouse" && this.pick(e));
-    this.canvas.addEventListener("click", (e) => this.pick(e));
+    this.canvas.addEventListener("pointermove", (e) => e.pointerType === "mouse" && this.pick(e, false));
+    this.canvas.addEventListener("click", (e) => this.pick(e, true));
     scroller.addEventListener("keydown", (e) => this.key(e));
   }
 
@@ -82,12 +85,17 @@ export class Heatmap {
     else this.schedule();
   }
 
-  select(cell: Cell, reveal = true): void {
-    const clamp = (v: number) => Math.min(this.length - 1, Math.max(0, v));
-    this.selected = { row: clamp(cell.row), col: clamp(cell.col) };
-    if (reveal) this.reveal();
+  /** Outline a cell. The page decides which. */
+  mark(cell: Cell): void {
+    if (cell.row === this.selected.row && cell.col === this.selected.col) return;
+    this.selected = cell;
+    if (!this.hovering) this.reveal();
     this.schedule();
-    this.onSelect(this.selected);
+  }
+
+  private select({ row, col }: Cell, clicked: boolean): void {
+    const clamp = (v: number) => Math.min(this.length - 1, Math.max(0, v));
+    this.onSelect({ row: clamp(row), col: clamp(col) }, clicked);
   }
 
   /** Call when the map comes back on screen: its size cannot be worked out while it is hidden. */
@@ -244,11 +252,14 @@ export class Heatmap {
     }
   }
 
-  private pick(event: MouseEvent): void {
+  private pick(event: MouseEvent, clicked: boolean): void {
     const col = Math.floor((event.offsetX - this.margin + this.scroller.scrollLeft) / this.cell);
     const row = Math.floor((event.offsetY - this.margin + this.scroller.scrollTop) / this.cell);
     if (event.offsetX < this.margin || event.offsetY < this.margin || row >= this.length || col >= this.length) return;
-    if (row !== this.selected.row || col !== this.selected.col) this.select({ row, col }, false);
+    if (!clicked && row === this.selected.row && col === this.selected.col) return;
+    this.hovering = true;
+    this.select({ row, col }, clicked);
+    this.hovering = false;
   }
 
   private key(event: KeyboardEvent): void {
@@ -265,6 +276,6 @@ export class Heatmap {
     const next = moves[event.key];
     if (!next || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
-    this.select(next);
+    this.select(next, true);
   }
 }

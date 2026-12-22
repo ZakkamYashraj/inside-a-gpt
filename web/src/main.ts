@@ -1,16 +1,20 @@
-/** The page. Both views draw from one Trace and share one selection. */
+/** The page. The show, the 3D stage and the 2D map all draw from one Trace. */
 import { isStored, removeOld, type Asset } from "./assets";
 import { ModelClient } from "./model";
-import { fetchOk, loadSavedTrace } from "./saved";
+import { Player } from "./player";
+import { fetchOk, loadSavedPick, loadSavedTrace } from "./saved";
 import { HEAD_COLOURS, tooFaint } from "./scene/colours";
 import { chooseBeams, MOST_CHARACTERS } from "./scene/layout";
+import { flight, joined, momentAt, MOST_READ, prepare, repeat, sceneTime, type Moment, type Prepared, type Program } from "./scene/motion";
+import { actCaption, FAINT, lengthOf, halfwayOf, shortPercent, vectorOf } from "./scene/show";
 import type { Stage } from "./scene/stage"; // only the type: the code is loaded when 3D is wanted
 import { readTheme, type Theme } from "./theme";
 import { CharTokenizer } from "./tokenizer";
-import { attentionMatrix, attentionRow, nextCharacterProbabilities, top, visible, type Trace } from "./trace";
+import { attentionMatrix, attentionRow, visible, type Trace } from "./trace";
 import { describeCharacter } from "./view/character";
 import { characterName, exactWeight, formatWeight, headTop, heatColour, parseHex, percent } from "./view/format";
 import { Heatmap, type Cell } from "./view/heatmap";
+import { drawPanel } from "./view/panel";
 import { describeHead } from "./view/pattern";
 import runtimeUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import "./style.css";
@@ -19,12 +23,14 @@ declare const __RUNTIME__: { bytes: number; compressed: number; sha256: string }
 declare const __MODEL_COMPRESSED__: number;
 
 const BASE = import.meta.env.BASE_URL;
-const MAX_TOKENS = 256;
-/** Both open on the saved run, and were chosen by looking at its weights. */
-const OPENING = { block: 4, head: 0 };
-const TRY_NEXT = { block: 0, head: 0 };
-const PLAY_MS = 1100;
 const STARTERS = ["To be, or not to b", "ROMEO:\nO, ", "First Citizen:\nBefore we "];
+/** "Finish this word" gives up after this many characters. */
+const LONGEST_WORD = 16;
+/** From here on the page says how many places the 3D stage has left. */
+const NEARLY_FULL = 60;
+const BLOCKS = 6;
+/** Remembers that the show has played by itself, which it does once per visit. */
+const PLAYED = "inside-a-gpt:played";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = $<HTMLTextAreaElement>("text");
@@ -38,22 +44,40 @@ const sentence = $("sentence");
 let tokenizer: CharTokenizer;
 let model: Asset & { sha256: string };
 let runtime: Asset & { sha256: string };
-let shown: Trace;
-let characters: string[] = [];
+/** The text on stage, and what the show draws from it. */
+let now: Prepared;
+let saved: Trace;
 let heatmap: Heatmap;
+let player: Player;
+let moment: Moment;
+
+/** Set while the visitor looks around for themselves instead of following the show. */
+let own: { block: number; head: number } | undefined;
 let selected: Cell = { row: 0, col: 0 };
-let { block, head } = OPENING;
+/** Set by pointing or by the arrow keys. */
+let outlined = false;
+let allBeams = false;
 let full = false;
+/** The bars of this text have been shown, so the page no longer has to keep them back. */
+let revealed = false;
 
 let theme: Theme;
 let stage: Stage | undefined;
 let stageLoading = false;
 let stageProblem = "";
 let wants3D = false;
-/** Set by pointing or by the arrow keys, so the opening shot has no outline. */
-let outlined = false;
-let allBeams = false;
-let playing = 0;
+let onScreen = false;
+/** The run whose characters are on stage. */
+let cast: Prepared | undefined;
+
+/** A pick is being worked out. Anything that changes the text ends it. */
+let picking = false;
+let turn = 0;
+let finishing: { made: number } | undefined;
+let progress = 0;
+/** What the next use of the model costs, in words. Empty once it is loaded. */
+let download = "";
+
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const phone = matchMedia("(max-width: 47.99rem), (pointer: coarse) and (max-height: 32rem)");
 const wide = matchMedia("(min-width: 56rem)");
@@ -61,7 +85,12 @@ let client: ModelClient | undefined;
 let loading: Promise<ModelClient> | undefined;
 
 const absolute = (url: string) => new URL(url, document.baseURI).href;
-const status = (text: string) => ($("status").textContent = text);
+const status = (text: string) => write("status", text);
+/** Leaves the page alone when nothing changed, so the show does not redo it on every frame. */
+function write(id: string, text: string): void {
+  const node = $(id);
+  if (node.textContent !== text) node.textContent = text;
+}
 
 function element(tag: string, text = "", className = ""): HTMLElement {
   const made = document.createElement(tag);
@@ -70,100 +99,314 @@ function element(tag: string, text = "", className = ""): HTMLElement {
   return made;
 }
 
-/** A new run: rebuild the text and the bars, then look from the last character. */
-function showTrace(trace: Trace, ms?: number): void {
-  shown = trace;
-  characters = Array.from(trace.text);
-  $("source").textContent =
-    trace.source === "saved"
-      ? "Saved run from the real model (computed in advance with PyTorch)"
-      : `Live run in your browser${ms === undefined ? "" : ` (${ms.toFixed(0)} ms)`}`;
+const is3D = () => $("main").dataset.view === "3d";
+const lead = () => now.lead;
 
-  sentence.replaceChildren(
-    ...characters.flatMap((c) => {
+// ---- A new text ----------------------------------------------------------------------------------
+
+/** Put a run on the page, and say where its show starts. */
+function perform(program: Program, t: number, play: boolean, ms?: number): void {
+  now = program.now;
+  own = undefined;
+  revealed = false;
+  forget();
+  write(
+    "source",
+    now.trace.source === "saved"
+      ? "Saved run from the real model (computed in advance with PyTorch)"
+      : `Live run in your browser${ms === undefined ? "" : ` (${ms.toFixed(0)} ms)`}`,
+  );
+  const tiles = () =>
+    now.chars.flatMap((c) => {
       const tile = element("span", visible(c), "ch");
       return c === "\n" ? [tile, element("br")] : [tile];
+    });
+  sentence.replaceChildren(...tiles());
+  $("cast").replaceChildren(...tiles());
+  showNext();
+  choices();
+  updateView();
+  player.load(program, t, play);
+}
+
+/** The character looking, back to the last one, and nothing pointed at. */
+function forget(): void {
+  outlined = false;
+  selected = { row: -1, col: -1 };
+}
+
+/** A typed text, or a starter. It keeps its place in the show, or rests at the bars. */
+function showTrace(trace: Trace, ms?: number): void {
+  const program = flight(prepare(trace, tokenizer.chars));
+  const resting = player.program?.kind === "flight" && !player.playing && player.t > 0 && player.t < player.program.length;
+  perform(program, resting ? player.t : program.length, false, ms);
+}
+
+/** Stop whatever is being worked out: a pick, or the rest of a word. */
+function interrupt(): void {
+  turn++;
+  picking = false;
+  finishing = undefined;
+}
+
+// ---- Drawing -------------------------------------------------------------------------------------
+
+const seen = () => own ?? (moment.block !== undefined && moment.head !== undefined ? { block: moment.block, head: moment.head } : undefined);
+/** Something can be pointed at: beams have arrived, and they are not about to go. */
+const looking = () => !!own || (moment.looking && !player.playing);
+const colourNow = (head: number) => (oneColour.checked ? parseHex(theme.tungsten) : HEAD_COLOURS[head]);
+/** The weight that gets full colour. On stage it is worked out for the character looking, on the map for the whole head. */
+function scaleTop({ block, head }: { block: number; head: number }): number {
+  if (!brighten.checked) return 1;
+  if (is3D()) return Math.max(...attentionRow(now.trace, block, head, selected.row));
+  return headTop(attentionMatrix(now.trace, block, head), now.chars.length);
+}
+
+/** Everything on the page that depends on the time in the show or on what is selected. */
+function draw(): void {
+  const { program, playing } = player;
+  // On the map nothing travels, so a block's picture is there at once.
+  const beat = program.beats.find((b) => player.t <= b.end + 1e-9)!;
+  moment = momentAt(program, !is3D() && beat.part === "block" ? beat.end : player.t, still.matches);
+  if (own) moment = { ...momentAt(flight(now), sceneTime(flight(now), own.block + 1), still.matches), ...own };
+  revealed ||= moment.ready;
+
+  const at = seen();
+  if (selected.row < 0 || (!own && selected.row !== lead())) selected = { row: lead(), col: -1 };
+  if (selected.col < 0) {
+    const weights = at && attentionRow(now.trace, at.block, at.head, selected.row);
+    selected.col = weights ? weights.indexOf(Math.max(...weights)) : selected.row;
+  }
+
+  showWords(at);
+  drawPanel($("panel"), moment.panel, playing);
+  showButtons();
+  showReadout(at);
+  if (is3D()) drawStage(at);
+  else drawFlat(at);
+  if (!own && selected.col >= 0 && !outlined) selected = { row: selected.row, col: -1 };
+}
+
+function showWords(at: typeof own): void {
+  const { beat } = moment;
+  const playing = player.playing;
+  const words = (playing && moment.brief) || moment.words;
+  const { block, head } = at ?? { block: 0, head: 0 };
+  const weights = own && attentionRow(now.trace, block, head, selected.row);
+  write("act", beat.scene === 0 ? "Start" : beat.scene === 7 ? "Next" : `Block ${beat.scene} of ${BLOCKS}`);
+  // An empty line would let the picture jump.
+  write("caption", !weights ? words.caption || "\u00a0" : selected.row === lead() ? actCaption(weights) : `Your choice: head ${head + 1}, character ${selected.row + 1}`);
+  write("character", picking && !client && progress < 100 ? `Loading the model, so it can read your pick: ${progress}%` : weights ? describeCharacter(weights, selected.row, now.chars) : words.sentence);
+  write("pattern", own ? describeHead(attentionMatrix(now.trace, block, head), now.chars) : (words.habit ?? ""));
+  write("beams", own && is3D() ? describeBeams(own) : "");
+
+  const notes = own ? ["You chose what to look at. Step or Play goes back to the show."] : moment.notes;
+  if ($("note").textContent !== notes.join("")) $("note").replaceChildren(...notes.map((text) => element("span", text)));
+  $("note").classList.toggle("unseen", playing);
+
+  const faint = at && looking() && is3D() ? Math.max(...attentionRow(now.trace, at.block, at.head, selected.row)) : 1;
+  const offer = $("brighten-now");
+  offer.hidden = faint >= FAINT;
+  offer.setAttribute("aria-pressed", String(brighten.checked));
+  write("brighten-now", brighten.checked ? "Back to the usual scale" : `Brighten faint heads (×${(1 / faint).toFixed(1)})`);
+  if (at) showScale(at);
+}
+
+function describeBeams(chosen: { block: number; head: number }): string {
+  const { beams, hidden, hiddenShare } = chooseBeams(attentionRow(now.trace, chosen.block, chosen.head, selected.row), selected.row, allBeams ? Infinity : undefined);
+  const faint = beams.filter((b) => isFaint(b.weight, chosen)).length;
+  const count = (n: number) => `${n} beam${n === 1 ? "" : "s"}`;
+  return [
+    hidden ? `Showing the ${beams.length} strongest beams.` : `Showing ${beams.length === 1 ? "the only beam" : `all ${beams.length} beams`}.`,
+    hidden ? `${count(hidden)} hidden, carrying ${percent(hiddenShare)} of the weight.` : "",
+    faint ? `${faint} of the ${count(beams.length)} shown ${faint === 1 ? "is" : "are"} too faint to see. Point at ${faint === 1 ? "its character" : "the characters"}, or press ↓, for exact values.` : "",
+  ].join(" ");
+}
+
+const isFaint = (weight: number, at: { block: number; head: number }) =>
+  tooFaint(heatColour(weight, scaleTop(at), parseHex(theme.stage), colourNow(at.head)));
+
+/** What the colours mean. */
+function showScale(at: { block: number; head: number }): void {
+  const top = scaleTop(at);
+  write("middle", brighten.checked ? formatWeight(top / 2) : "0.5");
+  write("top", brighten.checked ? formatWeight(top) : "1");
+  write(
+    "scale-note",
+    !brighten.checked
+      ? "Same scale, 0 to 1, for every block and head, so colours can be compared."
+      : `Scale changes with the head: full colour now means ${formatWeight(top)} or more, ${is3D() ? "this character’s strongest beam" : "the largest weight in this head below the first row"}. Do not compare colours between heads.`,
+  );
+  $("main").style.setProperty("--head", `rgb(${colourNow(at.head)})`);
+}
+
+const radios = (name: string) => document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`);
+
+function showButtons(): void {
+  const { playing, t, program } = player;
+  const ended = t >= program.length && !own;
+  write("play", playing ? "Pause" : "Play");
+  $<HTMLButtonElement>("skip").disabled = ended;
+  $<HTMLButtonElement>("forward").disabled = ended;
+  $<HTMLButtonElement>("back").disabled = !own && t <= 0;
+  radios("scenes").forEach((radio, i) => (radio.checked = i === moment.beat.scene));
+  // No head is marked before its beam has started.
+  radios("head").forEach((radio, i) => (radio.checked = i === seen()?.head));
+
+  const length = now.chars.length;
+  const picks = canPick();
+  document.querySelectorAll<HTMLButtonElement>("#choices button, #next button").forEach((button) => (button.disabled = !picks));
+  const finish = $<HTMLButtonElement>("finish");
+  finish.hidden = !finishing && (!moment.ready || length >= MOST_READ);
+  write("finish", finishing ? "Stop here" : "Finish this word");
+  const free = now.trace === saved;
+  write("offer", !moment.ready || finishing || length >= MOST_READ || !download ? "" : free ? `Your first pick is a saved run too. ${download}` : download);
+  $("next").hidden = !revealed;
+  $("next-wait").hidden = revealed;
+}
+
+const canPick = () => moment.ready && !own && !picking && !finishing && now.chars.length < MOST_READ;
+
+/** The exact weight between two characters, once there is one to read. */
+function showReadout(at: typeof own): void {
+  const tiles = sentence.querySelectorAll<HTMLElement>(".ch");
+  tiles.forEach((tile) => tile.classList.remove("looking", "looked"));
+  const readable = !!at && looking();
+  $("readout").classList.toggle("nothing", !readable);
+  fullButton.hidden = !readable;
+  if (!readable) {
+    if (!$("cell").querySelector("p")) $("cell").replaceChildren(element("p", "Pause while a character is looking to read exact weights here."));
+    return;
+  }
+  const { row, col } = selected;
+  const { chars } = now;
+  const blocked = col > row;
+  const weights = attentionRow(now.trace, at.block, at.head, row);
+  const weight = weights[col];
+  const list = element("dl");
+  const line = (term: string, value: string, className = "") => list.append(element("dt", term), element("dd", value, className));
+  line("Looking", `${characterName(chars[row])}, character ${row + 1}`, "from");
+  line("Looks at", `${characterName(chars[col])}, character ${col + 1}`, "to");
+  if (blocked) {
+    line("Weight", "Blocked", "weight");
+    line("", `Character ${col + 1} comes later, so character ${row + 1} cannot look at it.`);
+  } else {
+    line("Weight", full ? exactWeight(weight) : formatWeight(weight), "weight");
+    line("", `${percent(weight)} of this character's attention`);
+    if (is3D()) {
+      const drawn = own ? chooseBeams(weights, row, allBeams ? Infinity : undefined).beams.some((b) => b.to === col) : moment.scenery.beams!.includes(col);
+      if (!drawn) line("", "This beam is hidden. Only its outline is drawn.", "beam-note");
+      else if (isFaint(weight, at)) line("", "This beam is drawn, but too faint to see.", "beam-note");
+    }
+  }
+  $("cell").replaceChildren(list);
+  fullButton.hidden = blocked;
+  tiles[row].classList.add("looking");
+  tiles[col].classList.add("looked");
+  // Keep the looked-at character in view inside the text box, without moving the page.
+  const tile = tiles[col];
+  if (tile.offsetTop < sentence.scrollTop || tile.offsetTop + tile.offsetHeight > sentence.scrollTop + sentence.clientHeight) {
+    sentence.scrollTop = tile.offsetTop - sentence.clientHeight / 2;
+  }
+}
+
+// ---- The 3D view ---------------------------------------------------------------------------------
+
+function drawStage(at: typeof own): void {
+  if (!stage) return;
+  const { program } = player;
+  if (cast !== now) {
+    stage.setCast(now, program.before, program.picked);
+    cast = now;
+  }
+  const { block, head } = at ?? { block: moment.block ?? 0, head: 0 };
+  const scenery = !own
+    ? moment.scenery
+    : { ...moment.scenery, beams: undefined, hairlines: false, readings: HEAD_COLOURS.map((_, h) => formatWeight(Math.max(...attentionRow(now.trace, block, h, selected.row)))) };
+  stage.perform(scenery, { block, head, from: selected.row, to: selected.col, outlined, allBeams, top: scaleTop({ block, head }), oneColour: oneColour.checked });
+  placeOverlays();
+}
+
+/** The parts of the picture that are ordinary page elements: ten buttons, and sizes under the close-up. */
+function placeOverlays(): void {
+  if (!stage || !is3D() || !cast) return;
+  const holder = $("choices");
+  holder.hidden = !moment.ready || !!own;
+  if (!holder.hidden) {
+    stage.choiceBoxes().forEach(({ x, y, width, height }, i) =>
+      Object.assign((holder.children[i] as HTMLElement).style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` }),
+    );
+  }
+  const sizes = $("sizes");
+  if (!moment.sizes || own || moment.block === undefined) return void (sizes.firstChild && sizes.replaceChildren());
+  const { trace } = now;
+  const block = moment.block;
+  sizes.replaceChildren(
+    ...Array.from({ length: stage.closeUp }, (_, k) => {
+      const i = now.chars.length - 1 - k;
+      const feet = stage!.feetOf(i);
+      const before = lengthOf(halfwayOf(trace, block, i)).toFixed(1);
+      const label = element("span", moment.sizes === "both" ? `${before}→${lengthOf(vectorOf(trace, block + 1, i)).toFixed(1)}` : before);
+      Object.assign(label.style, { left: `${feet.x}px`, top: `${feet.y}px`, fontSize: `${Math.min(15, feet.width / 6.4)}px` });
+      return label;
     }),
   );
-  showNext(trace);
-
-  stopPlaying();
-  showMatrix();
-  updateView();
-  lookFrom(characters.length - 1);
-  showZoomControls();
 }
-
-/** Make one character do the looking, starting with what it looks at most. */
-function lookFrom(row: number): void {
-  const from = Math.min(characters.length - 1, Math.max(0, row));
-  const weights = attentionRow(shown, block, head, from);
-  outlined = false;
-  heatmap.select({ row: from, col: weights.indexOf(Math.max(...weights)) });
-}
-
-function pointAt(to: number): void {
-  outlined = true;
-  heatmap.select({ row: selected.row, col: to });
-}
-
-const is3D = () => $("main").dataset.view === "3d";
-const colourNow = () => (oneColour.checked ? parseHex(theme.tungsten) : HEAD_COLOURS[head]);
-const scaleTopNow = () => (brighten.checked ? headTop(attentionMatrix(shown, block, head), characters.length) : 1);
 
 /** Show the view that was asked for, if this text and this browser allow it. */
 function updateView(): void {
-  const long = characters.length > MOST_CHARACTERS;
+  const { length } = now.chars;
+  const long = length > MOST_CHARACTERS;
   const next = wants3D && !long && !stageProblem ? "3d" : "2d";
-  const changed = $("main").dataset.view !== next;
   $("main").dataset.view = next;
-  const [flat, deep] = document.querySelectorAll<HTMLInputElement>('input[name="view"]');
+  const [flat, deep] = radios("view");
   flat.checked = next === "2d";
   deep.checked = next === "3d";
   deep.disabled = long || !!stageProblem;
-  $("view-note").textContent =
-    stageProblem || (long ? `The 3D stage holds up to ${MOST_CHARACTERS} characters, so this text is shown in 2D. Nothing was cut.` : "");
+  const left = MOST_CHARACTERS - length;
+  write(
+    "view-note",
+    stageProblem ||
+      (long
+        ? `The 3D stage holds up to ${MOST_CHARACTERS} characters, so the show goes on in 2D. Nothing was cut.`
+        : wants3D && length >= NEARLY_FULL
+          ? `${left ? `${left} place${left === 1 ? "" : "s"} left` : "No places left"} on the 3D stage. After that the show goes on in 2D.`
+          : ""),
+  );
   placeDetails();
-  if (next === "2d") {
-    stopPlaying();
-    if (changed) heatmap.reappear();
-  } else if (stage) stage.setTrace(shown);
-  else void loadStage();
+  if (next === "3d" && !stage) void loadStage();
 }
 
 /** Beside the map or under the stage when there is room, otherwise where a tapping thumb can see it. */
 function placeDetails(): void {
   const readout = $("readout");
-  if (wide.matches) document.querySelector(".side")!.prepend(readout);
-  else $(is3D() ? "under-stage" : "under-map").append(readout);
-  if (is3D()) $("caption").prepend($("character"));
-  else readout.prepend($("character"));
+  if (wide.matches || is3D()) document.querySelector(".side")!.prepend(readout);
+  else $("map-side").append(readout);
 }
 
 async function loadStage(): Promise<void> {
   if (stageLoading) return;
   stageLoading = true;
-  $("view-note").textContent = "Setting the stage…";
   const fail = (message: string) => {
     stageProblem = message;
-    stage = undefined;
+    stage = cast = undefined;
     $("stage").replaceChildren();
     updateView();
-    showCell(selected);
+    draw();
   };
   try {
-    await Promise.all([document.fonts.load(`700 20px ${theme.value}`), document.fonts.load(`800 20px ${theme.heading}`)]);
+    await Promise.all([700, 600].map((weight) => document.fonts.load(`${weight} 20px ${theme.value}`)).concat([500, 700, 800].map((weight) => document.fonts.load(`${weight} 20px ${theme.heading}`))));
     const { Stage } = await import("./scene/stage");
     stage = new Stage($("stage"), theme, {
       onPoint: (to) => {
-        stopPlaying();
-        pointAt(to);
+        if (!looking()) return;
+        outlined = true;
+        selected = { row: selected.row, col: to };
+        draw();
       },
-      onSelect: (from) => {
-        stopPlaying();
-        lookFrom(from);
-      },
-      onHead: (i) => pick("head", i),
+      onSelect: (from) => explore({ row: from }),
+      onHead: (head) => explore({ head }),
+      onMove: placeOverlays,
       onLost: () => fail("The 3D stage stopped working, so this is the 2D view. Reload the page to try 3D again."),
     });
   } catch {
@@ -172,109 +415,239 @@ async function loadStage(): Promise<void> {
     stageLoading = false;
   }
   stage.setCalm(still.matches);
-  updateView();
-  showCell(selected);
-  raiseCurtain(stage);
+  draw();
+  if (player.t < player.program.length) stage.rehearse();
 }
 
-/** The opening, once per visit. */
-function raiseCurtain(on: Stage): void {
-  const key = "inside-a-gpt:opened";
-  try {
-    if (still.matches || !is3D() || sessionStorage.getItem(key)) return;
-    sessionStorage.setItem(key, "yes");
-  } catch {
-    return; // storage is blocked, so there is no way to show it only once
+// ---- The 2D view ---------------------------------------------------------------------------------
+
+let mapped = "";
+/** The same show, on the map: the text, then each block's weights, then the bars. */
+function drawFlat(at: typeof own): void {
+  const mode = moment.beat.scene === 7 && moment.beat.part === "bars" && !own ? "bars" : at ? "map" : moment.block !== undefined ? $("flat").dataset.mode! : "cast";
+  const changed = $("flat").dataset.mode !== mode;
+  $("flat").dataset.mode = mode;
+  // One list of bars: in the picture when it is their turn, beside it otherwise.
+  const home = mode === "bars" ? $("flat") : $("next-side");
+  if ($("next").parentElement !== home) home.append($("next"));
+  if (mode === "map" && at) {
+    const wanted = `${at.block} ${at.head} ${brighten.checked}`;
+    if (wanted !== mapped || heatmapOf !== now) {
+      mapped = wanted;
+      heatmapOf = now;
+      heatmap.setData(attentionMatrix(now.trace, at.block, at.head), now.chars, scaleTop(at));
+      showZoomControls();
+    }
+    heatmap.mark({ ...selected });
+    if (changed) {
+      heatmap.reappear();
+      showZoomControls();
+    }
   }
-  on.openCurtain();
-  const skip = $("skip");
-  skip.hidden = false;
-  const end = () => {
-    on.skipCurtain();
-    skip.hidden = true;
-    removeEventListener("keydown", end);
-    skip.removeEventListener("click", end);
+}
+let heatmapOf: Prepared | undefined;
+
+function showZoomControls(): void {
+  zoomButton.hidden = !heatmap.canZoom;
+  write("hint", heatmap.cellSize < 8 ? "The cells are small at this length. Zoom in to pick single ones, or use the arrow keys." : "");
+}
+
+/** The ten likeliest next characters as a list, for the 2D view and for anyone who cannot use the picture. */
+function showNext(): void {
+  const { best, rest, chars } = now.bars;
+  const bar = (label: string, p: number, i?: number) => {
+    const item = element("li", "", i === undefined ? "rest" : "");
+    item.dataset.p = String(p);
+    const track = element("span", "", "track");
+    const fill = element("span", "", "fill");
+    fill.style.width = `${p * 100}%`;
+    track.append(fill);
+    const parts = [element("span", label, "label"), track, element("span", percent(p), "p")];
+    if (i === undefined) item.append(...parts);
+    else {
+      const button = element("button");
+      button.setAttribute("aria-label", `Pick ${label}, ${percent(p)}`);
+      button.append(...parts);
+      button.addEventListener("click", () => void pick(i));
+      item.append(button);
+    }
+    return item;
   };
-  addEventListener("keydown", end);
-  skip.addEventListener("click", end);
-  const watch = () => (on.opening ? requestAnimationFrame(watch) : end());
-  watch();
+  $("next").replaceChildren(...best.map(({ p }, i) => bar(characterName(chars[i]), p, i)), bar("everything else", rest));
 }
 
-function showStage(): void {
-  if (!stage || !is3D()) return;
-  const { row: from, col: to } = selected;
-  stage.show({ block, head, from, to, outlined, allBeams, top: scaleTopNow(), oneColour: oneColour.checked });
-  $("main").style.setProperty("--head", `rgb(${colourNow()})`);
-
-  const { beams, hidden, hiddenShare } = chooseBeams(attentionRow(shown, block, head, from), from, allBeams ? Infinity : undefined);
-  const faint = beams.filter((b) => isFaint(b.weight)).length;
-  const count = (n: number) => `${n} beam${n === 1 ? "" : "s"}`;
-  $("beams").textContent = [
-    hidden ? `Showing the ${beams.length} strongest beams.` : `Showing ${beams.length === 1 ? "the only beam" : `all ${beams.length} beams`}.`,
-    hidden ? `${count(hidden)} hidden, carrying ${percent(hiddenShare)} of the weight.` : "",
-    faint ? `${faint} of the ${count(beams.length)} shown ${faint === 1 ? "is" : "are"} too faint to see. Point at ${faint === 1 ? "its character" : "the characters"}, or press ↓, for exact values.` : "",
-  ].join(" ");
-  $("all").hidden = !hidden && !allBeams;
+/** Transparent buttons over the ten bars on stage. */
+function choices(): void {
+  $("choices").replaceChildren(
+    ...now.bars.best.map(({ p }, i) => {
+      const button = element("button") as HTMLButtonElement;
+      button.title = `Pick ${characterName(now.bars.chars[i])}`;
+      button.setAttribute("aria-label", `Pick ${characterName(now.bars.chars[i])}, ${shortPercent(p)}, key ${(i + 1) % 10}`);
+      button.addEventListener("click", () => void pick(i));
+      return button;
+    }),
+  );
 }
 
-const isFaint = (weight: number) => tooFaint(heatColour(weight, scaleTopNow(), parseHex(theme.stage), colourNow()));
+// ---- Looking around ------------------------------------------------------------------------------
 
-/** Walk through the text, one character at a time. */
-function play(): void {
-  const last = characters.length - 1;
-  stage?.setPaused(false);
-  const next = () => {
-    lookFrom(selected.row + 1);
-    if (selected.row >= last) stopPlaying();
-    else playing = window.setTimeout(next, PLAY_MS);
+/** Stop following the show, and look at what was asked for instead. */
+function explore({ block, head, row, col }: { block?: number; head?: number; row?: number; col?: number }): void {
+  interrupt();
+  const at = seen();
+  const scene = moment.beat.scene;
+  const to = {
+    block: block ?? at?.block ?? moment.block ?? Math.min(BLOCKS - 1, Math.max(0, scene - 1)),
+    head: head ?? at?.head ?? 0,
   };
-  if (selected.row >= last) lookFrom(0);
-  playing = window.setTimeout(next, PLAY_MS);
-  showPlaying();
-}
-
-function stopPlaying(freeze = false): void {
-  clearTimeout(playing);
-  playing = 0;
-  stage?.setPaused(freeze);
-  showPlaying();
-}
-
-function showPlaying(): void {
-  $("play").textContent = playing ? "Pause" : "Play";
-  $("play").setAttribute("aria-pressed", String(!!playing));
-}
-
-/** Choose a block or head from anywhere, keeping its buttons in step. */
-function pick(name: "block" | "head", i: number): void {
-  document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`)[i].checked = true;
-  if (name === "block") block = i;
-  else head = i;
-  showMatrix();
-  showCell(selected);
-}
-
-function step(by: number): void {
-  stopPlaying();
-  lookFrom(selected.row + by);
+  if (head === undefined && !at) to.head = now.blocks[to.block].head;
+  const from = Math.min(lead(), Math.max(0, row ?? selected.row));
+  own = to;
+  selected = { row: from, col: col ?? -1 };
+  outlined = col !== undefined;
+  // Step and Play go on from this block.
+  const program = player.program.kind === "flight" ? player.program : flight(now);
+  player.load(program, sceneTime(program, to.block + 1), false);
 }
 
 /** Up and down go through every beam from the selected character, strongest first. */
 function stepBeam(by: number): void {
-  stopPlaying();
-  const { beams } = chooseBeams(attentionRow(shown, block, head, selected.row), selected.row, Infinity);
-  const at = beams.findIndex((b) => b.to === selected.col);
-  // The first press outlines the beam already in the readout.
-  pointAt(beams[outlined ? Math.min(beams.length - 1, Math.max(0, at + by)) : Math.max(0, at)].to);
+  if (player.playing) player.pause();
+  const at = seen();
+  if (!at || !looking()) return;
+  const weights = attentionRow(now.trace, at.block, at.head, selected.row);
+  const { beams } = chooseBeams(weights, selected.row, Infinity);
+  const old = outlined ? beams.findIndex((b) => b.to === selected.col) : -1;
+  outlined = true;
+  selected = { row: selected.row, col: beams[Math.min(beams.length - 1, Math.max(0, old + by))].to };
+  draw();
 }
 
-function listenToStage(): void {
+// ---- The show's own controls ---------------------------------------------------------------------
+
+/** Go back to following the show. */
+function follow(act: () => void): void {
+  own = undefined;
+  forget();
+  act();
+}
+
+function toggle(): void {
+  if (player.playing) return player.pause();
+  follow(() => {
+    if (stage && is3D() && player.program.kind === "flight") stage.rehearse();
+    stage?.resetView();
+    player.play();
+  });
+}
+
+function step(by: 1 | -1): void {
+  finishing = undefined;
+  // After looking around, the first step only comes back to the show.
+  if (own && by < 0) follow(() => player.pause());
+  else follow(() => player.step(by));
+}
+
+function goToScene(scene: number): void {
+  interrupt();
+  const program = player.program.kind === "flight" && player.program.now === now ? player.program : flight(now);
+  follow(() => player.load(program, sceneTime(program, scene), false));
+}
+
+function replay(): void {
+  interrupt();
+  follow(() => {
+    if (is3D()) stage?.rehearse();
+    stage?.resetView();
+    revealed = false;
+    player.load(flight(now), 0, true);
+  });
+}
+
+// ---- Picking -------------------------------------------------------------------------------------
+
+/** Add one of the ten to the text, and play what the model does with it. */
+async function pick(i: number, auto = false): Promise<void> {
+  if (!(auto ? moment.ready : canPick())) return;
+  const mine = turn;
+  const before = now;
+  const char = before.bars.chars[i];
+  const text = before.trace.text + char;
+  const hadFocus = $("choices").contains(document.activeElement) || $("next").contains(document.activeElement);
+  picking = true;
+  progress = 0;
+  draw();
+  try {
+    const { trace, ms } = await afterPick(before.trace, before.bars.best[i].id, char, text);
+    if (mine !== turn) return;
+    picking = false;
+    input.value = text;
+    countCharacters();
+    write("problem", "");
+    perform(repeat(joined(trace, before), before, i, auto, auto && finishing!.made > 1), 0, true, ms);
+    // The button that was pressed is gone, so the keys go on working from the stage.
+    if (hadFocus) (is3D() ? $("stage") : $("play")).focus({ preventScroll: true });
+  } catch (error) {
+    if (mine !== turn) return;
+    picking = false;
+    finishing = undefined;
+    status((error as Error).message);
+    draw();
+  }
+}
+
+/** The first pick has been computed in advance, so it needs no download. */
+async function afterPick(before: Trace, id: number, char: string, text: string): Promise<{ trace: Trace; ms?: number }> {
+  if (before === saved) {
+    try {
+      return { trace: await loadSavedPick(BASE, before, id, char) };
+    } catch {
+      // Not there, so the model does it instead.
+    }
+  }
+  return runText(text);
+}
+
+/** Take the likeliest character again and again, up to the end of the word. */
+function finishWord(): void {
+  if (finishing) {
+    finishing = undefined;
+    player.program.auto = false;
+    return draw();
+  }
+  if (!canPick()) return;
+  finishing = { made: 1 };
+  void pick(0, true);
+}
+
+/** A show has played to its end. */
+function ended(): void {
+  if (!finishing) return;
+  const last = now.chars[lead()];
+  if (last === " " || last === "\n" || finishing.made >= LONGEST_WORD || now.chars.length >= MOST_READ) {
+    finishing = undefined;
+    player.program.auto = false;
+    return draw();
+  }
+  finishing.made++;
+  void pick(0, true);
+}
+
+function listen(): void {
   const TURN = 0.15;
   const click = (id: string, act: () => void) => $(id).addEventListener("click", act);
-  click("previous", () => step(-1));
-  click("following", () => step(1));
-  click("play", () => (playing ? stopPlaying(true) : play()));
+  click("play", toggle);
+  click("skip", () => {
+    if (finishing) finishing = undefined;
+    player.program.auto = false;
+    follow(() => player.go(player.program.length));
+  });
+  click("back", () => step(-1));
+  click("forward", () => step(1));
+  click("replay", replay);
+  click("finish", finishWord);
+  click("previous", () => explore({ row: selected.row - 1 }));
+  click("following", () => explore({ row: selected.row + 1 }));
   click("turn-left", () => stage?.orbit(-TURN, 0));
   click("turn-right", () => stage?.orbit(TURN, 0));
   click("zoom-in", () => stage?.zoomBy(1.4));
@@ -283,133 +656,76 @@ function listenToStage(): void {
   click("all", () => {
     allBeams = !allBeams;
     $("all").setAttribute("aria-pressed", String(allBeams));
-    $("all").textContent = allBeams ? "Show the strongest only" : "Show all beams";
-    showCell(selected);
+    write("all", allBeams ? "Show the strongest only" : "Show all beams");
+    explore({ row: selected.row });
   });
-  oneColour.addEventListener("change", () => showCell(selected));
-  still.addEventListener("change", () => stage?.setCalm(still.matches));
-  document.addEventListener("visibilitychange", () => document.hidden && playing && stopPlaying(true));
+  click("brighten-now", () => {
+    brighten.checked = !brighten.checked;
+    draw();
+  });
+  click("full", () => {
+    full = !full;
+    fullButton.setAttribute("aria-pressed", String(full));
+    write("full", full ? "Show 3 decimals" : "Show full value");
+    draw();
+  });
+  click("zoom", () => {
+    const zoomed = zoomButton.getAttribute("aria-pressed") !== "true";
+    zoomButton.setAttribute("aria-pressed", String(zoomed));
+    write("zoom", zoomed ? "Show the whole map" : "Zoom in");
+    heatmap.setZoom(zoomed);
+    showZoomControls();
+  });
+  for (const box of [brighten, oneColour]) box.addEventListener("change", draw);
+  still.addEventListener("change", () => {
+    stage?.setCalm(still.matches);
+    player.pause();
+  });
+  wide.addEventListener("change", placeDetails);
+  addEventListener("resize", () => !is3D() && showZoomControls());
+  new IntersectionObserver(([entry]) => (onScreen = entry.intersectionRatio >= 0.5), { threshold: [0, 0.5, 1] }).observe(document.querySelector(".picture")!);
 
   $("stage").addEventListener("keydown", (e) => {
-    if (e.altKey || e.ctrlKey || e.metaKey || !stage) return;
-    const keys: Record<string, () => void> = e.shiftKey
-      ? {
-          ArrowLeft: () => stage!.orbit(-TURN, 0),
-          ArrowRight: () => stage!.orbit(TURN, 0),
-          ArrowUp: () => stage!.orbit(0, TURN / 2),
-          ArrowDown: () => stage!.orbit(0, -TURN / 2),
-          "+": () => stage!.zoomBy(1.4),
-        }
-      : {
-          ArrowLeft: () => step(-1),
-          ArrowRight: () => step(1),
-          ArrowUp: () => stepBeam(-1),
-          ArrowDown: () => stepBeam(1),
-          Home: () => step(-Infinity),
-          End: () => step(Infinity),
-          "+": () => stage!.zoomBy(1.4),
-          "=": () => stage!.zoomBy(1.4),
-          "-": () => stage!.zoomBy(1 / 1.4),
-          "0": () => stage!.resetView(),
-          " ": () => (playing ? stopPlaying(true) : play()),
-        };
-    const act = keys[e.key];
-    if (!act) return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const keys: Record<string, () => void> = {
+      ...(e.shiftKey
+        ? {
+            ArrowLeft: () => stage?.orbit(-TURN, 0),
+            ArrowRight: () => stage?.orbit(TURN, 0),
+            ArrowUp: () => stage?.orbit(0, TURN / 2),
+            ArrowDown: () => stage?.orbit(0, -TURN / 2),
+          }
+        : {
+            ArrowLeft: () => step(-1),
+            ArrowRight: () => step(1),
+            ArrowUp: () => stepBeam(-1),
+            ArrowDown: () => stepBeam(1),
+            Home: () => goToScene(0),
+            End: () => goToScene(7),
+            " ": toggle,
+          }),
+      "+": () => stage?.zoomBy(1.4),
+      "=": () => stage?.zoomBy(1.4),
+      "-": () => stage?.zoomBy(1 / 1.4),
+    };
+    if (!keys[e.key]) return;
     e.preventDefault();
-    act();
+    keys[e.key]();
   });
-}
-
-function showNext(trace: Trace): void {
-  const probabilities = nextCharacterProbabilities(trace);
-  const best = top(probabilities, 10);
-  const rest = Math.max(0, 1 - best.reduce((sum, b) => sum + b.p, 0));
-  const bar = (label: string, p: number, className = "") => {
-    const item = element("li", "", className);
-    item.dataset.p = String(p);
-    const track = element("span", "", "track");
-    const fill = element("span", "", "fill");
-    fill.style.width = `${p * 100}%`;
-    track.append(fill);
-    item.append(element("span", label, "label"), track, element("span", percent(p), "p"));
-    return item;
-  };
-  $("next").replaceChildren(
-    ...best.map((b) => bar(characterName(tokenizer.chars[b.id]), b.p)),
-    bar("everything else", rest, "rest"),
-  );
-}
-
-/** Draw the chosen block and head, and say what the colour scale is. */
-function showMatrix(): void {
-  const matrix = attentionMatrix(shown, block, head);
-  const scaleTop = scaleTopNow();
-  heatmap.setData(matrix, characters, scaleTop);
-  $("pattern").textContent = describeHead(matrix, characters);
-  const suggest = $("try");
-  suggest.hidden = shown.source !== "saved" || (block === TRY_NEXT.block && head === TRY_NEXT.head);
-  suggest.textContent = `Try next: block ${TRY_NEXT.block + 1}, head ${TRY_NEXT.head + 1}`;
-  $("middle").textContent = brighten.checked ? formatWeight(scaleTop / 2) : "0.5";
-  $("top").textContent = brighten.checked ? formatWeight(scaleTop) : "1";
-  $("scale-note").textContent = brighten.checked
-    ? `Scale changes with the head: full colour now means ${formatWeight(scaleTop)} or more, the largest weight in this head below the first row. Do not compare colours between heads.`
-    : "Same scale, 0 to 1, for every block and head, so colours can be compared.";
-}
-
-/** The readout and the two highlighted characters. */
-function showCell(cell: Cell): void {
-  selected = cell;
-  const { row, col } = cell;
-  const blocked = col > row;
-  const weights = attentionRow(shown, block, head, row);
-  const weight = weights[col];
-  $("character").textContent = describeCharacter(weights, row, characters);
-  const list = element("dl");
-  const line = (term: string, value: string, className = "") =>
-    list.append(element("dt", term), element("dd", value, className));
-  line("Looking", `${characterName(characters[row])}, character ${row + 1}`, "from");
-  line("Looks at", `${characterName(characters[col])}, character ${col + 1}`, "to");
-  if (blocked) {
-    line("Weight", "Blocked", "weight");
-    line("", `Character ${col + 1} comes later, so character ${row + 1} cannot look at it.`);
-  } else {
-    line("Weight", full ? exactWeight(weight) : formatWeight(weight), "weight");
-    line("", `${percent(weight)} of this character's attention`);
-    if (is3D()) {
-      const drawn = chooseBeams(weights, row, allBeams ? Infinity : undefined).beams.some((b) => b.to === col);
-      if (!drawn) line("", "This beam is hidden. Only its outline is drawn.", "beam-note");
-      else if (isFaint(weight)) line("", "This beam is drawn, but too faint to see.", "beam-note");
-    }
-  }
-  $("cell").replaceChildren(list);
-  fullButton.hidden = blocked;
-
-  const tiles = sentence.querySelectorAll<HTMLElement>(".ch");
-  tiles.forEach((tile) => tile.classList.remove("looking", "looked"));
-  tiles[row].classList.add("looking");
-  tiles[col].classList.add("looked");
-  // Keep the looked-at character in view inside the text box, without moving the page.
-  const tile = tiles[col];
-  if (tile.offsetTop < sentence.scrollTop || tile.offsetTop + tile.offsetHeight > sentence.scrollTop + sentence.clientHeight) {
-    sentence.scrollTop = tile.offsetTop - sentence.clientHeight / 2;
-  }
-  showStage();
-}
-
-function showZoomControls(): void {
-  zoomButton.hidden = !heatmap.canZoom;
-  const tiny = heatmap.cellSize < 8;
-  $("hint").textContent = tiny ? "The cells are small at this length. Zoom in to pick single ones, or use the arrow keys." : "";
+  // The number keys pick from anywhere, except while typing.
+  document.addEventListener("keydown", (e) => {
+    if (!/^[0-9]$/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.repeat || (e.target as HTMLElement).matches("textarea")) return;
+    if (canPick()) void pick((Number(e.key) + 9) % 10);
+  });
 }
 
 /** A row of radio buttons. */
-function chooser(id: string, names: string[], labels: string[], chosen: number, onChoose: (i: number) => void): void {
+function chooser(id: string, names: string[], labels: string[], onChoose: (i: number) => void): void {
   for (let i = 0; i < names.length; i++) {
     const label = element("label");
     const radio = document.createElement("input");
     radio.type = "radio";
     radio.name = id;
-    radio.checked = i === chosen;
     radio.setAttribute("aria-label", names[i]);
     radio.addEventListener("change", () => onChoose(i));
     label.append(radio, element("span", labels[i]));
@@ -431,6 +747,8 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
         bar.hidden = false;
         bar.value = done;
         status(`Loading model and runtime: ${done}%`);
+        progress = done;
+        if (picking) draw();
       });
     } catch (error) {
       next.stop();
@@ -441,7 +759,10 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
     status("Model ready.");
     loadButton.textContent = "Model loaded";
     $("size").textContent = "Try a starter:";
-    return (client = next);
+    download = "";
+    client = next;
+    draw();
+    return next;
   })().catch((error: Error) => {
     loading = undefined; // allow another try
     loadButton.disabled = false;
@@ -452,20 +773,26 @@ function loadModel(otherUrl?: string): Promise<ModelClient> {
 }
 
 async function runText(text: string): Promise<{ trace: Trace; ms: number }> {
-  const encoded = tokenizer.encode(text, MAX_TOKENS);
+  const encoded = tokenizer.encode(text, MOST_READ);
   if (!encoded.ok) throw new Error(encoded.message);
   const ready = client ?? (await loadModel());
   const { outputs, ms } = await ready.run(encoded.ids);
   return { trace: { source: "live", text, ids: encoded.ids, outputs }, ms };
 }
 
+function countCharacters(): void {
+  write("count", `${Array.from(input.value).length} / ${MOST_READ}`);
+  $("count").title = `Characters. The model reads at most ${MOST_READ}.`;
+}
+
 // Run the newest text only: typing faster than the model must not queue old runs.
 let busy = false;
 async function refresh(): Promise<void> {
+  interrupt();
   const text = input.value;
-  const encoded = tokenizer.encode(text, MAX_TOKENS);
-  $("count").textContent = `${Array.from(text).length} / ${MAX_TOKENS} characters`;
-  $("problem").textContent = encoded.ok || text === "" ? "" : `${encoded.message}\nThe results below are for the last text it could read.`;
+  const encoded = tokenizer.encode(text, MOST_READ);
+  countCharacters();
+  write("problem", encoded.ok || text === "" ? "" : `${encoded.message}\nThe results below are for the last text it could read.`);
   if (!encoded.ok || busy) return;
   busy = true;
   try {
@@ -488,46 +815,73 @@ async function describeDownload(): Promise<void> {
   if (loading) return;
   if (missing === 0) {
     loadButton.textContent = "Load model (saved on this device)";
-    $("size").textContent = "Try a starter (the model is saved on this device):";
+    write("size", "Try a starter (the model is saved on this device):");
+    download = "Going on from there starts the model, which is saved on this device.";
   } else {
-    const size = `about ${Math.round(missing / 1e6)} MB compressed download`;
-    loadButton.textContent = `Load model (${size})`;
-    $("size").textContent = `Try a starter. Your first click (or typing) downloads the model, about ${Math.round(missing / 1e6)} MB:`;
+    const size = `about ${Math.round(missing / 1e6)} MB`;
+    loadButton.textContent = `Load model (${size} compressed download)`;
+    write("size", `Try a starter. Your first click (or typing) downloads the model, ${size}:`);
+    download = `Going on from there downloads the model once, ${size}.`;
+  }
+}
+
+/** The show plays by itself once per visit, and only in 3D. Returns whether this is that time. */
+function firstVisit(): boolean {
+  try {
+    if (!wants3D || sessionStorage.getItem(PLAYED)) return false;
+    sessionStorage.setItem(PLAYED, "yes");
+    return true;
+  } catch {
+    return false; // storage is blocked, so there is no way to play it only once
   }
 }
 
 async function start(): Promise<void> {
-  const [vocabulary, modelInfo, saved] = await Promise.all([
+  const [vocabulary, modelInfo, run] = await Promise.all([
     fetchOk(`${BASE}tokenizer.json`).then((r) => r.json()),
     fetchOk(`${BASE}model/model.json`).then((r) => r.json()),
     loadSavedTrace(BASE),
     document.fonts.load('12px "Cue Mono"'), // the canvas cannot redraw itself when a font arrives
   ]);
+  saved = run;
   tokenizer = new CharTokenizer(vocabulary.chars);
   model = { url: absolute(`${BASE}model/${modelInfo.file}`), bytes: modelInfo.bytes, sha256: modelInfo.sha256 };
   runtime = { url: absolute(runtimeUrl), bytes: __RUNTIME__.bytes, sha256: __RUNTIME__.sha256 };
 
-  wide.addEventListener("change", placeDetails);
   theme = readTheme();
-  heatmap = new Heatmap($("map"), theme, showCell);
-  const [blocks, heads] = saved.outputs.attention.shape;
-  const numbers = (count: number) => Array.from({ length: count }, (_, i) => String(i + 1));
-  chooser("view", ["2D view", "3D view"], ["2D", "3D"], 0, (i) => {
+  heatmap = new Heatmap($("map"), theme, ({ row, col }, clicked) => {
+    // While the show plays, the pointer has to ask twice as clearly.
+    if (clicked || !player.playing) explore({ row, col });
+  });
+  player = new Player({
+    draw,
+    ended,
+    watched: () => onScreen && !document.hidden && (!is3D() || !!stage),
+    calm: () => still.matches,
+  });
+  const numbers = Array.from({ length: BLOCKS }, (_, i) => String(i + 1));
+  chooser("view", ["2D view", "3D view"], ["2D", "3D"], (i) => {
     wants3D = i === 1;
     updateView();
-    showCell(selected);
+    draw();
   });
-  chooser("block", numbers(blocks).map((n) => `Block ${n}`), numbers(blocks), block, (i) => pick("block", i));
-  chooser("head", numbers(heads).map((n) => `Head ${n}`), numbers(heads), head, (i) => pick("head", i));
-  $("try").addEventListener("click", () => {
-    pick("block", TRY_NEXT.block);
-    pick("head", TRY_NEXT.head);
-  });
-  listenToStage();
+  chooser("scenes", ["Start", ...numbers.map((n) => `Block ${n}`), "The bars"], ["Start", ...numbers, "Next"], goToScene);
+  chooser("head", numbers.map((n) => `Head ${n}`), numbers, (head) => explore({ head }));
+  listen();
   wants3D = !still.matches && !phone.matches;
   await describeDownload();
-  showTrace(saved);
+
   input.placeholder = saved.text;
+  countCharacters();
+  // ?t=12.5 opens the show frozen at that second.
+  const asked = new URLSearchParams(location.search).get("t");
+  const program = flight(prepare(saved, tokenizer.chars));
+  if (asked && Number.isFinite(Number(asked))) perform(program, Number(asked), false);
+  else {
+    const play = firstVisit();
+    perform(program, play ? 0 : program.length, play);
+  }
+
   for (const text of STARTERS) {
     const button = element("button", text.replaceAll("\n", "↵ "));
     button.addEventListener("click", () => {
@@ -536,27 +890,8 @@ async function start(): Promise<void> {
     });
     $("starters").append(button);
   }
-  fullButton.addEventListener("click", () => {
-    full = !full;
-    fullButton.setAttribute("aria-pressed", String(full));
-    fullButton.textContent = full ? "Show 3 decimals" : "Show full value";
-    showCell(selected);
-  });
-
   input.addEventListener("input", () => void refresh());
-  loadButton.addEventListener("click", () => void loadModel().then(refresh, () => {}));
-  brighten.addEventListener("change", () => {
-    showMatrix();
-    showCell(selected);
-  });
-  zoomButton.addEventListener("click", () => {
-    const zoomed = zoomButton.getAttribute("aria-pressed") !== "true";
-    zoomButton.setAttribute("aria-pressed", String(zoomed));
-    zoomButton.textContent = zoomed ? "Show the whole map" : "Zoom in";
-    heatmap.setZoom(zoomed);
-    showZoomControls();
-  });
-  addEventListener("resize", showZoomControls);
+  loadButton.addEventListener("click", () => void loadModel().then(() => (input.value ? refresh() : undefined), () => {}));
   input.disabled = false;
   loadButton.disabled = false;
 
@@ -565,8 +900,11 @@ async function start(): Promise<void> {
     insideGpt: {
       load: loadModel,
       run: runText,
-      shown: () => shown,
+      shown: () => now.trace,
       stage: () => stage,
+      player: () => player,
+      moment: () => moment,
+      picked: (trace: Trace, i: number) => repeat(joined(trace, now), now, i),
       cellCentre: (row: number, col: number) => heatmap.cellCentre({ row, col }),
     },
   });
