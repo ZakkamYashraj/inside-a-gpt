@@ -185,6 +185,89 @@ test("the edges fade, and an outline does not change the beam", async ({ page })
   for (const { plain, outlined } of r.compare) expect(outlined).toEqual(plain);
 });
 
+test("letters, the selected border and the empty seat are whole when drawn without a graphics card", async ({ browser, browserName, playwright, baseURL }, info) => {
+  // Chromium's software drawing gives whole numbers back slightly off, which once broke letters into stripes.
+  const software = browserName === "chromium" ? await playwright.chromium.launch({ channel: info.project.use.channel, args: ["--disable-gpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] }) : browser;
+  const context = await software.newContext({ baseURL, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  await open(page);
+  const r = await page.evaluate(() => {
+    const stage = (window as any).insideGpt.stage();
+    stage.setCalm(true);
+    stage.beams.visible = stage.lamps.group.visible = false;
+    const gl = stage.renderer.getContext();
+    const [W, H] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+    const { face, unique } = stage.tiles;
+    const { width, height } = face.geometry.parameters;
+    const { columns, glyphs } = face.material.uniforms;
+    const sheet = glyphs.value.image as HTMLCanvasElement;
+    const square = sheet.width / columns.value;
+    const ink = sheet.getContext("2d")!.getImageData(0, 0, sheet.width, sheet.height).data;
+    /** 1 inside a stroke, 0 well away from one, undefined near its edge. */
+    const drawn = (glyph: number, x: number, y: number) => {
+      const cx = ((glyph % columns.value) + 0.5 + (x - 0.5) * 0.8) * square;
+      const cy = (Math.floor(glyph / columns.value) + 0.5 - (y - 0.5) * 0.8) * square;
+      let [least, most] = [255, 0];
+      for (let dx = -8; dx <= 8; dx += 2)
+        for (let dy = -8; dy <= 8; dy += 2) {
+          const v = ink[(Math.round(cy + dy) * sheet.width + Math.round(cx + dx)) * 4];
+          [least, most] = [Math.min(least, v), Math.max(most, v)];
+        }
+      return least > 250 ? 1 : most < 5 ? 0 : undefined;
+    };
+    const broken = new Set<string>();
+    const seen = { letters: 0, border: 0, seat: 0 };
+    for (const [turn, lift, from] of [[0, 0, 32], [9, 0, 32], [-9, 9, 20]]) {
+      stage.resetView();
+      stage.orbit(turn, lift);
+      stage.show({ block: 4, head: 0, from, to: 0, top: 1, outlined: false, allBeams: false, oneColour: false });
+      stage.render();
+      const pixels = new Uint8Array(W * H * 4);
+      gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      /** The colour painted at a place on a tile, from 0 to 1 across and up. */
+      const at = (tile: number, u: number, v: number) => {
+        const place = stage.camera.matrixWorld.clone().fromArray(face.instanceMatrix.array, tile * 16);
+        const p = stage.camera.position.clone().set((u - 0.5) * width, (v - 0.5) * height, 0).applyMatrix4(place).applyMatrix4(face.matrixWorld).project(stage.camera);
+        const i = (Math.floor(((p.y + 1) / 2) * H) * W + Math.floor(((p.x + 1) / 2) * W)) * 4;
+        return [pixels[i], pixels[i + 1], pixels[i + 2]];
+      };
+      /** One colour all over, give or take rounding. */
+      const even = (colours: number[][]) => [0, 1, 2].every((k) => Math.max(...colours.map((c) => c[k])) - Math.min(...colours.map((c) => c[k])) <= 4);
+      const view = `turn ${turn}, lift ${lift}`;
+      stage.chars.forEach((char: string, tile: number) => {
+        const parts: number[][][] = [[], []];
+        for (let x = 0.03; x < 0.98; x += 0.015)
+          for (let y = 0.03; y < 0.98; y += 0.015) {
+            const is = drawn(unique.indexOf(char), x, y);
+            // The square letter is fitted to the width of the taller tile. The border is left out.
+            const v = ((y - 0.5) * width) / height + 0.5;
+            if (is !== undefined && Math.min(x, 1 - x) * width > 0.11) parts[is].push(at(tile, x, v));
+          }
+        seen.letters += parts[1].length;
+        if (!parts.every(even)) broken.add(`"${char}" (${tile + 1}) at ${view}`);
+        if (parts[1].length && Math.abs(parts[1][0][0] - parts[0][0][0]) < 30) broken.add(`"${char}" (${tile + 1}) cannot be told from its tile at ${view}`);
+      });
+      const border: number[][] = [];
+      const seat: number[][] = [];
+      for (let k = 0.05; k < 0.96; k += 0.01) {
+        border.push(at(from, k, 0.035 / height), at(from, k, 1 - 0.035 / height), at(from, 0.035 / width, k), at(from, 1 - 0.035 / width, k));
+        for (let v = 0.12; v < 0.89; v += 0.02) if (k > 0.12 && k < 0.88) seat.push(at(stage.chars.length, k, v));
+      }
+      seen.border += border.length;
+      seen.seat += seat.length;
+      if (!even(border)) broken.add(`the selected border at ${view}`);
+      if (!even(seat)) broken.add(`the empty seat at ${view}`);
+    }
+    const name = gl.getExtension("WEBGL_debug_renderer_info");
+    return { broken: [...broken], seen, renderer: String(gl.getParameter(name ? name.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) };
+  });
+  if (browserName === "chromium") expect(r.renderer).toContain("SwiftShader");
+  expect(r.seen.letters).toBeGreaterThan(1000);
+  expect(r.broken).toEqual([]);
+  await context.close();
+  if (software !== browser) await software.close();
+});
+
 for (const [name, text] of [["the saved run", ""], ["64 characters", "First Citizen:\nBefore we proceed any further, hear me speak.\n\nAl"]])
 test(`from every allowed angle, the selected tile covers nobody and its own beam can be seen: ${name}`, async ({ page }) => {
   await open(page);

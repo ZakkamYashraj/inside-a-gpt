@@ -35,13 +35,15 @@ export const face = {
     varying float light;
     const vec2 size = vec2(${FACE.width.toFixed(2)}, ${FACE.height.toFixed(2)});
     void main() {
-      bool selected = data.z == 1.0, empty = data.z == 2.0, later = data.z == 3.0;
+      // Whole numbers can arrive slightly off, because some renderers interpolate even equal values.
+      float glyph = floor(data.x + 0.5), kind = floor(data.z + 0.5);
+      bool selected = kind == 1.0, empty = kind == 2.0, later = kind == 3.0;
       // The same rule as the 2D map: linear from stage black to the head's colour.
       vec3 colour = mix(low, high, data.y);
       // The face is taller than wide, so the square glyph is fitted to its width.
       vec2 inner = vec2(at.x, (at.y - 0.5) * size.y / size.x + 0.5);
       if (!empty && inner.y > 0.0 && inner.y < 1.0) {
-        vec2 slot = vec2(mod(data.x, columns), columns - 1.0 - floor(data.x / columns));
+        vec2 slot = vec2(mod(glyph, columns), columns - 1.0 - floor((glyph + 0.5) / columns));
         // Dark letters once the tile is bright, so they stay readable.
         vec3 letter = data.y > 0.45 ? low : chalk * (selected ? 1.0 : later ? 0.4 : 0.74);
         colour = mix(colour, letter, texture2D(glyphs, (slot + 0.5 + (inner - 0.5) * ${GLYPH_ROOM.toFixed(2)}) / columns).r);
