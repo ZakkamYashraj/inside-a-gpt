@@ -316,7 +316,7 @@ hang in front of up to 2% of the beams. Phones were checked in emulation only.
   200% zoom; a 1.6 Mbit/s first visit showed words in 1.2 s and the saved run in 7.6 s on this
   computer. Real phones and real Safari are untested.
 
-**Phones (branch `phone-stage`, not published).** This replaces the rule that phones start in 2D.
+**Phones (published 2026-12-23, not yet announced).** This replaces the rule that phones start in 2D.
 
 - **One screen that does not scroll:** a slim bar, the stage, one row of buttons, and the text box with
   Run. Everything else is in a menu that slides up. On its side, the controls stand beside the stage.
@@ -328,10 +328,15 @@ hang in front of up to 2% of the beams. Phones were checked in emulation only.
 - **Finale:** two rows of five on one scale, each at least 44 by 44 px to touch.
 - **Typing** before the download shows plain characters and no numbers, since there are none yet.
   Only Run starts the download, and its button says how large it is.
+- **Text box:** text that wraps shows exactly two whole lines, scrolled to the end, never part of one.
 - **Battery:** at most 1.2 million pixels, and nothing is drawn while nothing moves, or while the
   stage is out of sight. If 3D stays under about 20 frames a second at the lowest resolution, the
   show goes on in 2D and says so.
-- The keyboard, the notch and Safari's toolbar have only been simulated.
+- **Checks:** the live site passes the browser tests, and the phone tests in WebKit too. The keyboard,
+  the notch and Safari's toolbar have only been simulated, so this version still needs a real phone.
+- **Rule for tests:** never expect movement within a fixed short time, because GitHub's machine draws
+  about 7 frames a second. Wait for it instead (`web/tests/moving.ts`). A check that nothing is drawn
+  stays at exactly 0.
 
 ## 8. Biggest risks
 
