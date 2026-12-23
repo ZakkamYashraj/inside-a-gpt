@@ -1,5 +1,6 @@
 /** The show in a real browser: what it draws at each step, its controls, picking, both length limits, and memory. */
 import { expect, test, type Page } from "@playwright/test";
+import { expectStill } from "./moving";
 
 const shownText = (page: Page) => page.evaluate(() => (window as any).insideGpt.shown().text as string);
 const state = (page: Page) =>
@@ -55,11 +56,7 @@ test("plays by itself once, can be skipped from the first frame, and then nothin
   expect(await state(page)).toMatchObject({ playing: true, kind: "flight" });
   await page.click("#skip");
   await expect(page.locator("#caption")).toHaveText("Pick what comes next");
-  const frames = () => page.evaluate(() => (window as any).insideGpt.stage().renderer.info.render.frame as number);
-  await page.waitForTimeout(400);
-  const before = await frames();
-  await page.waitForTimeout(1200);
-  expect(await frames()).toBe(before);
+  await expectStill(page, "frames", 1200);
   await page.reload();
   await page.waitForFunction(() => (window as any).insideGpt?.stage()?.shown);
   expect(await state(page)).toMatchObject({ playing: false, t: 24.8 });
@@ -71,9 +68,8 @@ test("waits while the stage is off screen", async ({ page }) => {
     document.body.style.paddingBottom = "3000px";
     scrollTo(0, 2500);
   });
-  await page.waitForTimeout(400);
+  await expectStill(page, "clock");
   const { t } = await state(page);
-  await page.waitForTimeout(700);
   expect(await state(page)).toMatchObject({ t, playing: true });
   await page.evaluate(() => scrollTo(0, 0));
   await expect.poll(async () => (await state(page)).t).toBeGreaterThan(t);
@@ -406,10 +402,16 @@ test("the first pick is a saved run; the next one says what it costs and uses th
 test("Finish this word takes the top choice up to a space or line break, and can be stopped", async ({ page }) => {
   await open(page);
   const text = await shownText(page);
+  // This caption is up for a moment only, so keep every caption rather than look for it in time.
+  await page.evaluate(() => {
+    const caption = document.getElementById("caption")!;
+    const captions: string[] = ((window as any).captions = []);
+    new MutationObserver(() => captions.push(caption.textContent!)).observe(caption, { childList: true, characterData: true, subtree: true });
+  });
   await page.click("#finish");
   await expect(page.locator("#finish")).toHaveText("Stop here");
-  await expect(page.locator("#caption")).toHaveText("The top choice joins the text");
   await expect(page.locator("#finish")).toHaveText("Finish this word", { timeout: 120_000 });
+  expect(await page.evaluate(() => (window as any).captions)).toContain("The top choice joins the text");
   const added = (await shownText(page)).slice(text.length);
   expect(added.length).toBeLessThanOrEqual(16);
   if (added.length < 16) expect(added).toMatch(/^[^ \n]+[ \n]$/);
@@ -434,8 +436,9 @@ test("Finish this word takes the top choice up to a space or line break, and can
   await page.click("#finish");
   const { length } = await shownText(page);
   await page.waitForTimeout(6000);
+  // On a slow machine the last character takes longer to play.
+  await expect.poll(async () => (await state(page)).playing, { timeout: 60_000 }).toBe(false);
   expect((await shownText(page)).length).toBeLessThanOrEqual(length + 1);
-  expect((await state(page)).playing).toBe(false);
 });
 
 test("at 64 characters the show goes on in 2D, and at 256 picking stops with a reason", async ({ page }) => {
@@ -478,17 +481,16 @@ test("reduced motion shows the same steps as still pictures from one seat", asyn
     const times: number[] = [];
     const seats = new Set<string>();
     const start = performance.now();
-    while (performance.now() - start < 9500) {
+    // Four pictures of 3 seconds. A slow machine gives each one more time, so it waits for them.
+    while (times.length < 4 && performance.now() - start < 90_000) {
       await new Promise(requestAnimationFrame);
       if (times.at(-1) !== player().t) times.push(player().t);
       seats.add(stage().camera.matrixWorld.elements.map((v: number) => v.toFixed(3)).join());
     }
+    player().pause();
     return { times, seats: seats.size };
   });
-  const steps = [1.8, 3.2, 4.6, 5.2];
-  // A machine without a graphics card is slower, and gives each picture more time.
-  expect(r.times).toEqual(process.env.CI ? steps.slice(0, r.times.length) : steps);
-  expect(r.times.length).toBeGreaterThan(1);
+  expect(r.times).toEqual([1.8, 3.2, 4.6, 5.2]);
   expect(r.seats).toBe(1);
   await page.click("#forward");
   expect((await state(page)).t).toBe(7.4);

@@ -1,5 +1,6 @@
 /** The page on a phone: one screen, a stage of its own shape, and a keyboard that comes and goes. */
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expectDrawing, expectStill } from "./moving";
 
 const SCREENS = [[360, 640], [375, 667], [375, 812], [412, 915], [812, 375], [640, 360]] as const;
 const SAVED = "To be, or not to be, that is the ";
@@ -135,7 +136,8 @@ test("a first visit opens in 3D, behind the curtain, and the show plays by itsel
   const { playing, curtain } = await page.evaluate(() => ({ playing: (window as any).insideGpt.player().playing, curtain: (window as any).insideGpt.stage().scenery.curtain }));
   expect(playing).toBe(true);
   expect(curtain).toBeLessThanOrEqual(1);
-  await expect.poll(() => time(page)).toBeGreaterThan(1);
+  // The show's clock runs slow when frames do.
+  await expect.poll(() => time(page), { timeout: 30_000 }).toBeGreaterThan(1);
   await expect(page.locator("#finish")).toBeHidden();
   const [play, replay] = [await page.locator("#play").boundingBox(), await page.locator("#replay").boundingBox()];
   expect(play!.width + replay!.width).toBeGreaterThan(375 * 0.9);
@@ -304,26 +306,19 @@ test("turning the phone keeps the text, the moment and the view", async ({ brows
 test("nothing is drawn while nothing moves, while the menu covers the stage, or while the page is hidden", async ({ browser, baseURL }) => {
   const { context, page } = await phoneAt(browser, baseURL, 412, 915, { deviceScaleFactor: 3.5 });
   await open(page);
-  const frames = () => page.evaluate(() => (window as any).insideGpt.stage().renderer.info.render.frame as number);
-  const still = async () => {
-    await page.waitForTimeout(400);
-    const before = await frames();
-    await page.waitForTimeout(700);
-    return (await frames()) - before;
-  };
-  expect(await still()).toBe(0);
+  await expectStill(page);
   // The picture has a limited number of pixels, however fine the screen is.
   expect(await page.evaluate(() => { const { width, height } = (window as any).insideGpt.stage().canvas; return width * height; })).toBeLessThanOrEqual(1.21e6);
   await page.locator("#replay").tap();
-  expect(await still()).toBeGreaterThan(5);
+  await expectDrawing(page);
   await openMenu(page);
-  expect(await still()).toBe(0);
+  await expectStill(page);
   await page.locator("#menu-close").tap();
-  expect(await still()).toBeGreaterThan(5);
+  await expectDrawing(page);
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
   });
-  expect(await still()).toBe(0);
+  await expectStill(page);
   await context.close();
 });
 
@@ -407,8 +402,20 @@ for (const [width, height] of [[360, 640], [375, 667], [412, 915], [812, 375]])
       }, shot);
     };
     const whole = async (what: string, atEnd = true) => {
-      // The box is still once nothing has scrolled it for a moment.
-      await page.waitForTimeout(250);
+      // It comes to rest a moment after the last scroll. Wait for that, and not for a clean picture:
+      // on a slow machine one screenshot can take seconds while the show plays.
+      const rested = await box.evaluate(async (e) => {
+        const start = performance.now();
+        let [at, since, frames] = [e.scrollTop, start, 0];
+        while (performance.now() - since < 250 || frames < 5) {
+          if (performance.now() - start > 5000) return false;
+          await new Promise(requestAnimationFrame);
+          frames++;
+          if (e.scrollTop !== at) [at, since, frames] = [e.scrollTop, performance.now(), 0];
+        }
+        return true;
+      });
+      expect(rested, `${what}: still scrolling`).toBe(true);
       expect(await inkAtEdges(), what).toEqual([false, false]);
       const r = await box.evaluate((e: HTMLTextAreaElement) => ({ left: e.scrollHeight - e.clientHeight - e.scrollTop, height: e.getBoundingClientRect().height }));
       if (atEnd) expect(Math.abs(r.left), `${what}: not at the end`).toBeLessThanOrEqual(1);

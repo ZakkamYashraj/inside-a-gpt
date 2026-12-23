@@ -330,7 +330,7 @@ test("dragging turns, the wheel zooms only once the stage is focused, and reset 
   await page.mouse.down();
   await page.mouse.move(again.x + again.width / 4, again.y + again.height * 0.45, { steps: 5 });
   await page.mouse.up();
-  expect((await pose()).turn).toBeGreaterThan(0.2);
+  await expect.poll(async () => (await pose()).turn).toBeGreaterThan(0.2);
   await page.locator("#stage").focus();
   await page.mouse.wheel(0, -300);
   await expect.poll(async () => (await pose()).zoom).toBeGreaterThan(1.2);
