@@ -1,6 +1,7 @@
 /** The show in a real browser: what it draws at each step, its controls, picking, both length limits, and memory. */
 import { expect, test, type Page } from "@playwright/test";
 import { expectStill } from "./moving";
+import { stageUp } from "./ready";
 
 const shownText = (page: Page) => page.evaluate(() => (window as any).insideGpt.shown().text as string);
 const state = (page: Page) =>
@@ -14,7 +15,7 @@ async function open(page: Page, { first = false, stage = true } = {}) {
   if (!first) await page.addInitScript(() => sessionStorage.setItem("inside-a-gpt:played", "yes"));
   await page.goto("./");
   await page.waitForFunction(() => (window as any).insideGpt?.moment());
-  if (stage) await page.waitForFunction(() => (window as any).insideGpt.stage()?.shown, null, { timeout: 30_000 });
+  if (stage) await stageUp(page, 30_000);
 }
 
 /** Every place the page was scrolled to, and every place the stage was, while `act` ran. */
@@ -58,7 +59,7 @@ test("plays by itself once, can be skipped from the first frame, and then nothin
   await expect(page.locator("#caption")).toHaveText("Pick what comes next");
   await expectStill(page, "frames", 1200);
   await page.reload();
-  await page.waitForFunction(() => (window as any).insideGpt?.stage()?.shown);
+  await stageUp(page, 60_000);
   expect(await state(page)).toMatchObject({ playing: false, t: 24.8 });
 });
 
@@ -474,7 +475,7 @@ test("reduced motion shows the same steps as still pictures from one seat", asyn
   await open(page, { stage: false });
   expect((await state(page)).playing).toBe(false);
   await page.getByRole("radio", { name: "3D view" }).check();
-  await page.waitForFunction(() => (window as any).insideGpt.stage()?.shown);
+  await stageUp(page, 60_000);
   await page.click("#play");
   const r = await page.evaluate(async () => {
     const { player, stage } = (window as any).insideGpt;

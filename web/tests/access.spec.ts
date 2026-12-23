@@ -1,12 +1,13 @@
 /** Accessibility scan, narrow and zoomed windows, and a first visit on a slow connection. */
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { stageUp } from "./ready";
 
 async function open(page: Page, { stage = true } = {}) {
   await page.addInitScript(() => sessionStorage.setItem("inside-a-gpt:played", "yes"));
   await page.goto("./");
   await page.waitForFunction(() => (window as any).insideGpt?.moment());
-  if (stage) await page.waitForFunction(() => (window as any).insideGpt.stage()?.shown, null, { timeout: 60_000 });
+  if (stage) await stageUp(page, 60_000);
 }
 
 /** Every rule for WCAG 2.2 level A and AA, plus axe's best practices. */

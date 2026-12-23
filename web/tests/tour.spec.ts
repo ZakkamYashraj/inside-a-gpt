@@ -1,5 +1,6 @@
 /** The guided tour, the number keys and what a visitor sees when something fails. */
 import { expect, test, type Page } from "@playwright/test";
+import { stageUp } from "./ready";
 
 const STOPS = 8;
 
@@ -7,7 +8,7 @@ async function open(page: Page, { first = false, stage = true } = {}) {
   if (!first) await page.addInitScript(() => sessionStorage.setItem("inside-a-gpt:played", "yes"));
   await page.goto("./");
   await page.waitForFunction(() => (window as any).insideGpt?.moment());
-  if (stage) await page.waitForFunction(() => (window as any).insideGpt.stage()?.shown, null, { timeout: 60_000 });
+  if (stage) await stageUp(page, 60_000);
 }
 
 const resting = (page: Page) => page.waitForFunction(() => !(window as any).insideGpt.player().playing, null, { timeout: 60_000 });

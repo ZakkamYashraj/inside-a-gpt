@@ -1,6 +1,7 @@
 /** The page on a phone: one screen, a stage of its own shape, and a keyboard that comes and goes. */
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { expectDrawing, expectStill } from "./moving";
+import { stageUp } from "./ready";
 
 const SCREENS = [[360, 640], [375, 667], [375, 812], [412, 915], [812, 375], [640, 360]] as const;
 const SAVED = "To be, or not to be, that is the ";
@@ -12,7 +13,7 @@ const phoneAt = async (browser: Browser, baseURL: string | undefined, width: num
 async function open(page: Page, { first = false, at = undefined as number | undefined } = {}) {
   if (!first) await page.addInitScript(() => sessionStorage.setItem("inside-a-gpt:played", "yes"));
   await page.goto(at === undefined ? "./" : `./?t=${at}`);
-  await page.waitForFunction(() => (window as any).insideGpt?.stage()?.shown, null, { timeout: 60_000 });
+  await stageUp(page, 60_000);
 }
 const shownText = (page: Page) => page.evaluate(() => (window as any).insideGpt.shown().text as string);
 const time = (page: Page) => page.evaluate(() => (window as any).insideGpt.player().t as number);

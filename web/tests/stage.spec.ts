@@ -1,5 +1,6 @@
 /** Looking around on the 3D stage: what is drawn equals the Trace, and it only loads when it should. show.spec.ts tests the show. */
 import { expect, test, type Page } from "@playwright/test";
+import { stageUp } from "./ready";
 
 const LOW = [0x12, 0x11, 0x0f];
 
@@ -11,8 +12,7 @@ async function open(page: Page) {
   await page.locator("summary").click();
   await choose(page, 4, 0);
 }
-const ready = (page: Page) =>
-  page.waitForFunction(() => (window as any).insideGpt?.stage()?.shown, null, { timeout: 30_000 });
+const ready = (page: Page) => stageUp(page, 30_000);
 
 const choose = async (page: Page, block: number, head: number) => {
   await page.getByRole("radio", { name: `Block ${block + 1}` }).check();
